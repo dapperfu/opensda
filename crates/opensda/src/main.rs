@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const DEFAULT_PORT: u16 = 7224;
+/// The only part the server lists as verified; override with --device.
+const DEFAULT_DEVICE: &str = "MPC5744P";
 const SERVER_BIN: &str = "pegdbserver_power_console";
 const SERVER_START_TIMEOUT: Duration = Duration::from_secs(20);
 const SERVER_LOG_LINES: usize = 40;
@@ -39,12 +41,13 @@ Afterwards the target is reset and left running.
 
 If no server address is given, a server already listening on --port is used;
 otherwise one is started (pegdbserver_power_console -startserver -singlesession
--serverport=PORT -interface=OPENSDA [-device=NAME]) and stopped when done.
+-serverport=PORT -interface=OPENSDA -device=NAME) and stopped when done.
 
 Options:
   -s, --server <HOST:PORT>  Connect to this running GDB server; never start one
   -p, --port <PORT>         Port of the local server [default: 7224]
-  -d, --device <NAME>       -device= for a started server [env: OPENSDA_DEVICE]
+  -d, --device <NAME>       -device= for a started server [env: OPENSDA_DEVICE;
+                            default: MPC5744P]
       --server-bin <PATH>   Server to start [env: OPENSDA_SERVER; default:
                             pegdbserver_power_console next to opensda, or on PATH]
       --server-arg <ARG>    Extra argument for a started server (repeatable)
@@ -60,7 +63,7 @@ struct FlashArgs {
     file: PathBuf,
     server: Option<String>,
     port: u16,
-    device: Option<String>,
+    device: String,
     server_bin: Option<PathBuf>,
     server_args: Vec<String>,
     verify: bool,
@@ -77,7 +80,9 @@ fn parse_flash_args(
     let mut file = None;
     let mut server = None;
     let mut port = DEFAULT_PORT;
-    let mut device = env("OPENSDA_DEVICE").filter(|s| !s.is_empty());
+    let mut device = env("OPENSDA_DEVICE")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_DEVICE.to_string());
     let mut server_bin = env("OPENSDA_SERVER")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
@@ -124,7 +129,7 @@ fn parse_flash_args(
                 port = v.parse().map_err(|_| format!("invalid port '{v}'"))?;
                 port_given = true;
             }
-            "-d" | "--device" => device = Some(value("a device name")?),
+            "-d" | "--device" => device = value("a device name")?,
             "--server-bin" => {
                 server_bin = Some(PathBuf::from(value("a path")?));
                 start_opts_given = true;
@@ -296,7 +301,7 @@ fn connect_or_start(a: &FlashArgs) -> Result<(rsp::Client, Option<Server>), Box<
         if let Some(status) = server.child.try_wait()? {
             return Err(format!(
                 "the GDB server exited before accepting a connection ({status}){}",
-                server.log_tail(a.device.is_none())
+                server.log_tail(&a.device)
             )
             .into());
         }
@@ -309,7 +314,7 @@ fn connect_or_start(a: &FlashArgs) -> Result<(rsp::Client, Option<Server>), Box<
                 std::thread::sleep(Duration::from_millis(200));
             }
             Err(e) => {
-                let tail = server.log_tail(a.device.is_none());
+                let tail = server.log_tail(&a.device);
                 server.stop();
                 return Err(
                     format!("cannot use the GDB server it started on {addr}: {e}{tail}").into(),
@@ -334,9 +339,7 @@ impl Server {
             format!("-serverport={}", a.port),
             "-interface=OPENSDA".to_string(),
         ];
-        if let Some(d) = &a.device {
-            args.push(format!("-device={d}"));
-        }
+        args.push(format!("-device={}", a.device));
         args.extend(a.server_args.iter().cloned());
         eprintln!("Starting {} {}", bin.display(), args.join(" "));
 
@@ -385,7 +388,7 @@ impl Server {
         Ok(Server { child, log })
     }
 
-    fn log_tail(&self, hint_device: bool) -> String {
+    fn log_tail(&self, device: &str) -> String {
         // Give the reader threads a moment to collect the last lines.
         std::thread::sleep(Duration::from_millis(100));
         let lines = self.log.lock().unwrap();
@@ -397,11 +400,10 @@ impl Server {
                 s.push_str(l);
             }
         }
-        if hint_device {
-            s.push_str(
-                "\nhint: the server may need a device name: pass --device or set OPENSDA_DEVICE",
-            );
-        }
+        s.push_str(&format!(
+            "\nhint: the server was started with -device={device}; \
+             for another part pass --device or set OPENSDA_DEVICE"
+        ));
         s
     }
 
@@ -446,6 +448,7 @@ mod tests {
         assert_eq!(a.file, PathBuf::from("app.hex"));
         assert_eq!(a.port, DEFAULT_PORT);
         assert_eq!(a.server, None);
+        assert_eq!(a.device, DEFAULT_DEVICE);
         assert_eq!(a.reset_cmd.as_deref(), Some("reset"));
         assert!(!a.verify);
     }
@@ -455,7 +458,7 @@ mod tests {
         let a = parse(&[
             "--port=3333",
             "-d",
-            "MPC5744P",
+            "MPC5748G",
             "app.hex",
             "--verify",
             "--no-reset",
@@ -465,7 +468,7 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(a.port, 3333);
-        assert_eq!(a.device.as_deref(), Some("MPC5744P"));
+        assert_eq!(a.device, "MPC5748G");
         assert_eq!(a.server_args, vec!["-speed=5000"]);
         assert!(a.verify);
         assert_eq!(a.reset_cmd, None);
@@ -477,7 +480,7 @@ mod tests {
         let a = parse_flash_args(&v, &|k| (k == "OPENSDA_DEVICE").then(|| "DEV".to_string()))
             .unwrap()
             .unwrap();
-        assert_eq!(a.device.as_deref(), Some("DEV"));
+        assert_eq!(a.device, "DEV");
     }
 
     #[test]
