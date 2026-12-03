@@ -1,0 +1,14 @@
+[package]
+name = "pe-usbshim"
+version = "0.1.0"
+edition = "2021"
+description = "libusb-0.1 drop-in shim that logs (MITM) or emulates P&E OpenSDA USB traffic for protocol analysis"
+license = "MIT"
+publish = false
+
+[lib]
+name = "pe_usbshim"
+crate-type = ["cdylib"]
+
+[dependencies]
+libc = "0.2"
