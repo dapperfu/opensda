@@ -67,8 +67,11 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if args.show_hardware {
-        println!("Detected P&E hardware:");
-        println!("  (hardware enumeration not available in this build)");
+        for port in usb::pemicro::list_ports() {
+            for line in port.lines() {
+                println!("{line}");
+            }
+        }
         return ExitCode::SUCCESS;
     }
     if !args.start_server {

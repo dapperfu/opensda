@@ -1,5 +1,6 @@
 //! Pure-Rust Linux USB access: sysfs enumeration + usbfs ioctls via `libc`.
 
+pub mod pemicro;
 pub mod usbfs;
 
 use std::fs;
