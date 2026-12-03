@@ -4,6 +4,9 @@
 mod cli;
 mod devices;
 mod gdb;
+mod jtag;
+mod target;
+mod usb;
 
 use cli::Args;
 use gdb::packet::TcpConn;
