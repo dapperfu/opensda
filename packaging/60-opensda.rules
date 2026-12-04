@@ -1,0 +1,3 @@
+# P&E Micro debug probes (OpenSDA, Multilink, Cyclone): let the user at the
+# console, and members of plugdev, open the USB device without root.
+ACTION!="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1357", MODE="0660", GROUP="plugdev", TAG+="uaccess"

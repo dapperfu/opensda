@@ -2,7 +2,8 @@
 //!
 //! `opensda flash app.hex`, `opensda verify app.hex` and `opensda erase`
 //! program, check and erase a target through a GDB server
-//! (`pegdbserver_power_console`, ours or P&E's), so no GDB is needed. It
+//! (`opensda-server`, or P&E's `pegdbserver_power_console`), so no GDB is
+//! needed. It
 //! uses a server already listening on the port, or starts one and stops it
 //! afterwards.
 
@@ -22,7 +23,7 @@ use std::time::{Duration, Instant};
 const DEFAULT_PORT: u16 = 7224;
 /// The only part the server lists as verified; override with --device.
 const DEFAULT_DEVICE: &str = "MPC5744P";
-const SERVER_BIN: &str = "pegdbserver_power_console";
+const SERVER_BIN: &str = "opensda-server";
 const SERVER_START_TIMEOUT: Duration = Duration::from_secs(20);
 const SERVER_LOG_LINES: usize = 40;
 
@@ -79,7 +80,7 @@ Options:
 
 const SERVER_HELP: &str = "\
 If no server address is given, a server already listening on --port is used;
-otherwise one is started (pegdbserver_power_console -startserver -singlesession
+otherwise one is started (opensda-server -startserver -singlesession
 -serverport=PORT -interface=OPENSDA -device=NAME) and stopped when done.
 
 Server options:
@@ -88,7 +89,7 @@ Server options:
   -d, --device <NAME>       -device= for a started server [env: OPENSDA_DEVICE;
                             default: MPC5744P]
       --server-bin <PATH>   Server to start [env: OPENSDA_SERVER; default:
-                            pegdbserver_power_console next to opensda, or on PATH]
+                            opensda-server next to opensda, or on PATH]
       --server-arg <ARG>    Extra argument for a started server (repeatable)
       --no-reset            Do not reset; leave the target halted
       --reset-cmd <CMD>     Monitor command that resets the target [default: reset]

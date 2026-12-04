@@ -1,0 +1,45 @@
+<?xml version="1.0"?>
+<!DOCTYPE target SYSTEM "gdb-target.dtd">
+<target>
+	<architecture>powerpc:vle</architecture>
+	<feature name="org.gnu.gdb.power.core">
+		<reg bitsize="32" name="r0"/>
+		<reg bitsize="32" name="r1"/>
+		<reg bitsize="32" name="r2"/>
+		<reg bitsize="32" name="r3"/>
+		<reg bitsize="32" name="r4"/>
+		<reg bitsize="32" name="r5"/>
+		<reg bitsize="32" name="r6"/>
+		<reg bitsize="32" name="r7"/>
+		<reg bitsize="32" name="r8"/>
+		<reg bitsize="32" name="r9"/>
+		<reg bitsize="32" name="r10"/>
+		<reg bitsize="32" name="r11"/>
+		<reg bitsize="32" name="r12"/>
+		<reg bitsize="32" name="r13"/>
+		<reg bitsize="32" name="r14"/>
+		<reg bitsize="32" name="r15"/>
+		<reg bitsize="32" name="r16"/>
+		<reg bitsize="32" name="r17"/>
+		<reg bitsize="32" name="r18"/>
+		<reg bitsize="32" name="r19"/>
+		<reg bitsize="32" name="r20"/>
+		<reg bitsize="32" name="r21"/>
+		<reg bitsize="32" name="r22"/>
+		<reg bitsize="32" name="r23"/>
+		<reg bitsize="32" name="r24"/>
+		<reg bitsize="32" name="r25"/>
+		<reg bitsize="32" name="r26"/>
+		<reg bitsize="32" name="r27"/>
+		<reg bitsize="32" name="r28"/>
+		<reg bitsize="32" name="r29"/>
+		<reg bitsize="32" name="r30"/>
+		<reg bitsize="32" name="r31"/>
+		<reg bitsize="32" name="pc" regnum="64" type="code_ptr"/>
+		<reg bitsize="32" name="msr"/>
+		<reg bitsize="32" name="cr"/>
+		<reg bitsize="32" name="lr" type="code_ptr"/>
+		<reg bitsize="32" name="ctr"/>
+		<reg bitsize="32" name="xer"/>
+	</feature>
+</target>

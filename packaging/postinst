@@ -1,0 +1,7 @@
+#!/bin/sh
+# Apply the udev rule to probes that are already plugged in.
+set -e
+if [ "$1" = configure ] && command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules || true
+    udevadm trigger --subsystem-match=usb --attr-match=idVendor=1357 || true
+fi

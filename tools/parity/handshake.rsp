@@ -1,0 +1,30 @@
+# GDB 7.x handshake as powerpc-eabivle-gdb sends it, plus `g` and `monitor help`.
+qSupported:multiprocess+;qRelocInsn+
+Hg0
+qXfer:features:read:target.xml:0,fff
+qXfer:features:read:target.xml:fff,fff
+qXfer:features:read:target.xml:1ffe,fff
+qXfer:features:read:target.xml:2ffd,fff
+qXfer:features:read:target.xml:3ffc,fff
+qXfer:features:read:target.xml:4ffb,fff
+qXfer:features:read:target.xml:5ffa,fff
+qXfer:features:read:target.xml:6ff9,fff
+qXfer:features:read:power-core.xml:0,fff
+qTStatus
+?
+qfThreadInfo
+qsThreadInfo
+qL1200000000000000000
+Hc-1
+qC
+qAttached
+qOffsets
+qSymbol::
+qXfer:memory-map:read::0,fff
+qXfer:memory-map:read::fff,fff
+vCont?
+vMustReplyEmpty
+QNonStop:0
+qThreadExtraInfo,1
+g
+monitor help

@@ -1,0 +1,85 @@
+
+REM This script is compatible with MPC5676R devices.
+
+REM Clean GPRs to remove residual data after using algorithm
+R0  0
+R1  0
+R2  0
+R3  0
+R4  0
+R5  0
+R6  0
+R7  0
+R8  0
+R9  0
+R10 0
+R11 0
+R12 0
+R13 0
+R14 0
+R15 0
+R16 0
+R17 0
+R18 0
+R19 0
+R20 0
+R21 0
+R22 0
+R23 0
+R24 0
+R25 0
+R26 0
+R27 0
+R28 0
+R29 0
+R30 0
+R31 0
+
+REM Setup MMU for for Periph B Modules
+REM Base address = $FFF0_0000
+REM TLB0, 1 MByte Memory Space, Guarded, Don't Cache, All Access
+spr 624t $10000000 ; MAS0
+spr 625t $C0000500 ; MAS1
+spr 626t $FFF0002A ; MAS2
+spr 627t $FFF0003F ; MAS3
+execute_opcode $7C0007A4 ; tlbwe
+
+REM Set up MMU to put internal Flash at 0...
+REM Virtual address 0x0 -> Physical address = $0000_0000
+REM TLB1, 16 MByte Memory Space, Not Guarded, Cachable, All Access
+spr 624t $10010000 ; MAS0
+spr 625t $C0000700 ; MAS1
+spr 626t $00000020 ; MAS2
+spr 627t $0000003F ; MAS3 
+execute_opcode $7C0007A4 ; tlbwe
+
+REM Set up MMU for External Memory
+REM Base address = $2000_0000
+REM TLB2, 16 MByte Memory Space, Not Guarded, Cachable, All Access
+spr 624t $10020000 ; MAS0
+spr 625t $C0000700 ; MAS1
+spr 626t $20000020 ; MAS2
+spr 627t $0000003F ; MAS3
+execute_opcode $7C0007A4 ; tlbwe
+
+REM Set up MMU for Internal SRAM
+REM Base address = $4000_0000
+REM TLB3, 256 KByte Memory Space, Not Guarded, Don't Cache, All Access
+spr 624t $10030000 ; MAS0
+spr 625t $C0000400 ; MAS1
+spr 626t $40000028 ; MAS2
+spr 627t $4000003F ; MAS3
+execute_opcode $7C0007A4 ; tlbwe
+
+REM Set up MMU for Periph A Modules
+REM Base address = $C3F0_0000
+REM TLB4, 1 MByte Memory Space, Guarded, Don't Cache, All Access
+spr 624t $10040000 ; MAS0
+spr 625t $C0000500 ; MAS1
+spr 626t $C3F0002A ; MAS2
+spr 627t $C3F0003F ; MAS3
+execute_opcode $7C0007A4 ; tlbwe
+
+REM Initialize all of the Main SRAM - 384KB
+meminit.l 0x40000000 0x4005FFFF
+

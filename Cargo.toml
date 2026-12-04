@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/opensda", "crates/pegdbserver", "tools/pe-usbshim"]
+members = ["crates/opensda", "crates/opensda-server", "tools/pe-usbshim"]
 
 [workspace.package]
 edition = "2021"

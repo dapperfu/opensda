@@ -2,7 +2,8 @@
 
 Legend: **[S]** sourced (URL given), **[I]** inferred / recalled from memory of NXP
 documents and not yet checked against the primary PDF — verify before relying on it,
-**[RE]** our own reverse-engineering of `eclipse_icdppcnexus_dll.so`.
+**[RE]** our own reverse-engineering of `eclipse_icdppcnexus_dll.so`,
+**[HW]** observed on a DEVKIT-MPC5744P by recording P&E's server (`docs/parity.md`).
 
 Primary documents to obtain (NXP login may be required):
 
@@ -42,6 +43,12 @@ Primary documents to obtain (NXP login may be required):
   `BB 66`); IN replies `99 66 lenHi lenLo` (`88 A5` for 1280). First command `01 0B` returns a
   comma-separated ID string; PPC commands = group byte `0x07` + sub-opcode. Not confirmable
   from any public source.
+- **[HW]** The OpenSDA PPC firmware (v1.10) has no high-level debug commands: `0F 69`
+  clocks raw JTAG (5-byte TMS/TDI tokens, TDO returned per token), `0F 65` drives
+  RESET. All e200/OnCE logic runs on the host. Format in `docs/parity.md`.
+- **[HW]** Probe timing: ~0.75 ms fixed per USB transfer; JTAG at ~19 µs per `0F 69` token
+  plus ~1.5 µs per TCK (≤16 TCKs per token). `0F 87 xx` does not change it. Two to four
+  transfers can be in flight; eight overflow the probe.
 
 ## 2. e200z4 OnCE / JTAG (MPC5744P)
 
@@ -53,6 +60,9 @@ Primary documents to obtain (NXP login may be required):
   MPC5748G uses ACCESS_AUX_TAP_Z4 = 0b10_1000 (0x28).
 - **[I]** MPC5744P JTAGC 6-bit opcodes: IDCODE 0x01, ACCESS_AUX_TAP_NPC 0x10,
   ACCESS_AUX_TAP_ONCE 0x11 (0b010001)… **verify in MPC5744PRM JTAGC chapter**; BYPASS = all ones.
+- **[HW]** Contradicts the line above: on the DEVKIT-MPC5744P the JTAGC IR is **5 bits**,
+  IDCODE (0x01) reads `0x39B4501D`, P&E selects the e200 OnCE with **0x1A** and the NPC
+  with 0x10 (4-bit IR behind it). OnCE JTAG ID (RS 0x02) reads `0x07C3C01D`.
 - **[I]** JTAG IDCODE: read via IDCODE; NXP mfr ID 0x00E, part field from RM. Do not hard-code
   without the RM table.
 
@@ -87,11 +97,17 @@ Primary documents to obtain (NXP login may be required):
   as debug entry), DMDIS (MMU disabled in debug), WKUP, I_DE. AN3283 shows writing OCR with
   DR|FDB (`0x05`) to halt.
 
+- **[HW]** OnCE RS 0x2F is the external debug status P&E reads after every stop
+  (IAC1 hit = `0x00800010`, DAC1 write = `0x00040010`); DBCR0 is RS 0x31, DBCR2 0x33.
+  OCR values P&E writes: `0x1807` halt request, `0x1806` before GO|EX, `0x1802` running.
+
 ### CPUSCR (192 bits = 6×32)
 - **[I]** Order shifted (first in = LSB-first stream): **CTL, IR, PC, MSR, WBBR(high), WBBR(low)**
   per AN3283 (WBBRlow is closest to TDO). Each word LSB first.
 - **[I]** CTL fields: FFRA (bit 10, use WBBRlow as rA instead of GPR), IRSTAT0-9, PCOFST
   (bits 15:12, PC offset to correct on exit), PCINV (bit 11, PC invalid), WAITING.
+- **[HW]** Word order confirmed (WBBRlow shifts out first). FFRA = 0x400 confirmed. After a
+  DAC hit CTL reads `0x1002` (PCOFST = 1); P&E resumes at PC−4 with IR = `or r0,r0,r0`.
 - **[S/I] Procedure (AN3283, AN4035):**
   1. JTAGC IR ← ACCESS_AUX_TAP_ONCE; OCMD ← Enable_OnCE if needed.
   2. Write OCR DR|FDB; poll OSR until DEBUG=1.
@@ -104,6 +120,10 @@ Primary documents to obtain (NXP login may be required):
   6. Resume: restore CPUSCR (fix PC via PCOFST/PCINV), clear OCR[DR], GO=1 EX=1.
 
 ### Nexus3 memory access (RWCS/RWA/RWD)
+- **[HW]** Works on the MPC5744P via OnCE RS `0x7C`: DR8 `(index<<1)|write` then DR32 data.
+  RWCS read block `0x90C00000 | count<<2`, write block `0xD0C00000 | count<<2` (count up to
+  1024 used). RWD carries each word with its bytes reversed. The C55 accepts Nexus writes
+  as program data and interlock.
 - **[I]** OnCE RS=0x7C selects Nexus3; then a 8-bit Nexus command `(reg_index<<1)|RW` followed
   by 32-bit data. Register indices: RWCS 0x07, RWA 0x09, RWD 0x0A.
 - **[I]** RWCS fields: AC (start), RW, SZ (0=8,1=16,2=32,3=64), MAP, PR, CNT; DV/ERR status bits.
@@ -123,7 +143,7 @@ Primary documents to obtain (NXP login may be required):
   0x00F9_8000); SRAM 384 KB at 0x4000_0000; C55FMC registers at 0xFFFE_0000. **Verify in RM.**
 - **[I]** C55FMC registers (offset): MCR 0x00, MCRA 0x04?, MCRE 0x08, LOCK0 0x10, LOCK1 0x14,
   LOCK2 0x18, LOCK3 0x1C, SEL0 0x38, SEL1 0x3C, SEL2 0x40, SEL3 0x44, ADR 0x50.
-- **[I]** MCR masks (from NXP SSD driver headers): EHV 0x0001, ERS 0x0010, ESUS 0x0020,
+- **[I, wrong for MPC5744P: see the [HW] line below]** MCR masks (from NXP SSD driver headers): EHV 0x0001, ERS 0x0010, ESUS 0x0020,
   PGM 0x0100, PSUS 0x0200, DONE 0x0400, PEAS 0x0800, PEG 0x4000.
 - **[S, community]** Sequence (https://community.nxp.com/t5/MPC5xxx/Flash-programe-in-MPC5744/m-p/690309,
   https://community.nxp.com/thread/396056):
@@ -133,6 +153,13 @@ Primary documents to obtain (NXP login may be required):
   - Program: MCR.PGM=1; write up to 32 bytes (one page, 64-bit aligned) — first write is the
     interlock; EHV=1; poll DONE; check PEG; EHV=0; PGM=0.
 - **[S]** ERR008891: false address-encode errors via MCR[AEE] (errata link above).
+- **[HW]** Corrects the masks above for MPC5744P, from NXP's C55 driver inside P&E's
+  `nxp_mpc5744p_1x32x616k_cflash.pcp` and confirmed by programming the board:
+  EHV `0x1`, **ERS `0x4`**, **PGM `0x10`**, PEG `0x200`, DONE `0x400`. Program data and
+  interlocks are plain 32-bit stores, up to 128 bytes per operation. Implemented SEL bits:
+  SEL0 `0x000F0003`, SEL1 `0x3F`, SEL2 `0xFF`. Code flash = SEL0 bits 18-19 (2x16 KB) +
+  SEL1 (6x64 KB) + SEL2 (8x256 KB) = 2464 KB at `0xF98000`-`0x11FFFFF`. `0x01200000` up
+  is unmapped (reads back its own address). Full sequence in `docs/parity.md`.
 
 ## 4. GDB remote protocol for powerpc:vle
 

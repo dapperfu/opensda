@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Capture the USB traffic of P&E's original pegdbserver_power_console while GDB
 # exercises every debug operation, so the OpenSDA firmware command set can be
-# mapped into crates/pegdbserver/src/usb/pemicro.rs.
+# mapped into crates/opensda-server/src/usb/pemicro.rs.
 #
 # Usage: tools/capture-pe-session.sh [app.elf]
 #   With an ELF, the run also programs flash, sets a breakpoint on main and runs to it.

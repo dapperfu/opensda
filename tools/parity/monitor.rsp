@@ -1,0 +1,29 @@
+# monitor commands P&E accepts and rejects. `monitor go` (blocks until a
+# breakpoint) and bare `monitor preserve` (crashes P&E's session) are left out.
+qSupported:multiprocess+
+?
+monitor step
+monitor preserve0 0
+monitor preserve1 0
+monitor preserve2 0
+monitor preserve1 1
+monitor preserve3 0
+monitor selectcore 0
+monitor selectcore 1
+monitor delay 10
+monitor showmmu
+monitor setpc 0
+monitor reg
+monitor md 40000000
+monitor status
+monitor hgo
+monitor stepall
+monitor _stepall
+monitor gdb_version
+monitor frob
+monitor
+monitor RESET extra
+monitor  _reset
+monitor _reset
+?
+g
