@@ -1,9 +1,12 @@
 //! `opensda` — command-line client for the OpenSDA GDB server.
 //!
-//! `opensda flash app.hex` programs an Intel HEX image through a GDB server
-//! (`pegdbserver_power_console`, ours or P&E's). It uses a server already
-//! listening on the port, or starts one and stops it afterwards.
+//! `opensda flash app.hex`, `opensda verify app.hex` and `opensda erase`
+//! program, check and erase a target through a GDB server
+//! (`pegdbserver_power_console`, ours or P&E's), so no GDB is needed. It
+//! uses a server already listening on the port, or starts one and stops it
+//! afterwards.
 
+mod erase;
 mod flash;
 mod ihex;
 mod rsp;
@@ -28,22 +31,58 @@ Usage: opensda <COMMAND> [OPTIONS]
 
 Commands:
   flash <FILE.hex>   Program an Intel HEX image into the target
-  help [COMMAND]     Show help
+  verify <FILE.hex>  Compare target memory with an Intel HEX image
+  erase [RANGE...]   Erase flash (default: the largest flash region)
+  help [COMMAND]     Show help for a command
 
-Run 'opensda help flash' for the flash options.";
+Run 'opensda help <COMMAND>' for its options.";
 
-const FLASH_USAGE: &str = "\
+const FLASH_HELP: &str = "\
 Usage: opensda flash [OPTIONS] <FILE.hex>
 
-Programs FILE.hex through the GDB server. Flash regions from the server's
-memory map are erased and written with vFlash packets; RAM gets plain writes.
-Afterwards the target is reset and left running.
+Programs FILE.hex through the GDB server. Bytes in the server's flash
+regions are sent with vFlashErase/vFlashWrite and committed with
+vFlashDone; RAM gets plain writes. Afterwards the target is reset and
+left running.
 
+P&E's server (and ours) erase the whole flash module at vFlashDone, not
+only the blocks the image touches, so anything else in that flash is lost.
+
+Options:
+      --verify              Compare target memory with the image after writing";
+
+const VERIFY_HELP: &str = "\
+Usage: opensda verify [OPTIONS] <FILE.hex>
+
+Compares target memory with FILE.hex without writing anything, using the
+server's qCRC checksums when it has them and reading memory back otherwise
+(P&E's server has no qCRC and reads about 2.5 KiB/s). Afterwards the target
+is reset and left running. Exits 1 at the first difference.";
+
+const ERASE_HELP: &str = "\
+Usage: opensda erase [OPTIONS] [RANGE...]
+
+Erases flash and checks that it reads back blank. RANGE is START+LEN or
+START..END (hex with 0x, or decimal), widened to whole erase blocks. With no
+RANGE, the largest flash region in the server's memory map is erased (the
+code flash on MPC57xx; UTEST and data flash are left alone). Afterwards the
+target is reset.
+
+Besides the erase request, the range is written with 0xFF: servers that
+defer erasing (P&E's and ours) otherwise erase nothing. They erase the whole
+flash module whenever any of the range is not blank, which can take about
+100 s for the MPC5744P code flash.
+
+Options:
+      --full-check          Without qCRC, read back every byte instead of
+                            64 sampled pages (slow: ~16 min for 2.4 MiB on P&E)";
+
+const SERVER_HELP: &str = "\
 If no server address is given, a server already listening on --port is used;
 otherwise one is started (pegdbserver_power_console -startserver -singlesession
 -serverport=PORT -interface=OPENSDA -device=NAME) and stopped when done.
 
-Options:
+Server options:
   -s, --server <HOST:PORT>  Connect to this running GDB server; never start one
   -p, --port <PORT>         Port of the local server [default: 7224]
   -d, --device <NAME>       -device= for a started server [env: OPENSDA_DEVICE;
@@ -51,33 +90,61 @@ Options:
       --server-bin <PATH>   Server to start [env: OPENSDA_SERVER; default:
                             pegdbserver_power_console next to opensda, or on PATH]
       --server-arg <ARG>    Extra argument for a started server (repeatable)
-      --verify              Compare target memory with the image after writing
       --no-reset            Do not reset; leave the target halted
       --reset-cmd <CMD>     Monitor command that resets the target [default: reset]
       --timeout <SECS>      Longest wait for one server reply [default: 120]
   -v, --verbose             Show protocol packets and server output
   -h, --help                Show this help";
 
+fn help(cmd: &str) -> Option<String> {
+    let text = match cmd {
+        "flash" => FLASH_HELP,
+        "verify" => VERIFY_HELP,
+        "erase" => ERASE_HELP,
+        _ => return None,
+    };
+    Some(format!("{text}\n\n{SERVER_HELP}"))
+}
+
 #[derive(Debug, PartialEq)]
-struct FlashArgs {
-    file: PathBuf,
+enum Cmd {
+    Flash { file: PathBuf, verify: bool },
+    Verify { file: PathBuf },
+    Erase { ranges: Vec<erase::Range>, full_check: bool },
+}
+
+impl Cmd {
+    fn name(&self) -> &'static str {
+        match self {
+            Cmd::Flash { .. } => "flash",
+            Cmd::Verify { .. } => "verify",
+            Cmd::Erase { .. } => "erase",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Args {
+    cmd: Cmd,
     server: Option<String>,
     port: u16,
     device: String,
     server_bin: Option<PathBuf>,
     server_args: Vec<String>,
-    verify: bool,
+    /// Monitor command that resets the target; `None` leaves it halted.
     reset_cmd: Option<String>,
     timeout: Duration,
     verbose: bool,
 }
 
-/// `Ok(None)` means help was requested.
-fn parse_flash_args(
+/// Parse the arguments after the command name. `Ok(None)` means help was
+/// requested.
+fn parse_args(
+    cmd: &str,
     args: &[String],
     env: &dyn Fn(&str) -> Option<String>,
-) -> Result<Option<FlashArgs>, String> {
-    let mut file = None;
+) -> Result<Option<Args>, String> {
+    let mut positional = Vec::new();
     let mut server = None;
     let mut port = DEFAULT_PORT;
     let mut device = env("OPENSDA_DEVICE")
@@ -88,6 +155,7 @@ fn parse_flash_args(
         .map(PathBuf::from);
     let mut server_args = Vec::new();
     let mut verify = false;
+    let mut full_check = false;
     let mut no_reset = false;
     let mut reset_cmd = "reset".to_string();
     let mut timeout = Duration::from_secs(120);
@@ -99,9 +167,7 @@ fn parse_flash_args(
     let mut only_positional = false;
     while let Some(arg) = it.next() {
         if only_positional || !arg.starts_with('-') || arg == "-" {
-            if file.replace(PathBuf::from(arg)).is_some() {
-                return Err(format!("unexpected extra argument '{arg}'"));
-            }
+            positional.push(arg.clone());
             continue;
         }
         if arg == "--" {
@@ -138,7 +204,8 @@ fn parse_flash_args(
                 server_args.push(value("an argument")?);
                 start_opts_given = true;
             }
-            "--verify" => verify = true,
+            "--verify" if cmd == "flash" => verify = true,
+            "--full-check" if cmd == "erase" => full_check = true,
             "--no-reset" => no_reset = true,
             "--reset-cmd" => reset_cmd = value("a command")?,
             "--timeout" => {
@@ -153,26 +220,54 @@ fn parse_flash_args(
             "-v" | "--verbose" => verbose = true,
             _ => return Err(format!("unknown option '{arg}'")),
         }
-        if inline.is_some() && matches!(name, "--verify" | "--no-reset" | "--verbose" | "--help") {
+        if inline.is_some()
+            && matches!(
+                name,
+                "--verify" | "--full-check" | "--no-reset" | "--verbose" | "--help"
+            )
+        {
             return Err(format!("{name} takes no value"));
         }
     }
 
-    let file = file.ok_or("missing the HEX file to flash")?;
+    let one_file = |positional: Vec<String>| -> Result<PathBuf, String> {
+        let mut it = positional.into_iter();
+        let file = it.next().ok_or("missing the HEX file")?;
+        match it.next() {
+            Some(extra) => Err(format!("unexpected extra argument '{extra}'")),
+            None => Ok(PathBuf::from(file)),
+        }
+    };
+    let cmd = match cmd {
+        "flash" => Cmd::Flash {
+            file: one_file(positional)?,
+            verify,
+        },
+        "verify" => Cmd::Verify {
+            file: one_file(positional)?,
+        },
+        "erase" => Cmd::Erase {
+            ranges: positional
+                .iter()
+                .map(|r| erase::parse_range(r))
+                .collect::<Result<_, _>>()?,
+            full_check,
+        },
+        other => return Err(format!("unknown command '{other}'")),
+    };
     if server.is_some() && start_opts_given {
         return Err("--server connects to a running server; --server-bin/--server-arg only apply when starting one".into());
     }
     if server.is_some() && port_given {
         return Err("use either --server or --port, not both".into());
     }
-    Ok(Some(FlashArgs {
-        file,
+    Ok(Some(Args {
+        cmd,
         server,
         port,
         device,
         server_bin,
         server_args,
-        verify,
         reset_cmd: (!no_reset).then_some(reset_cmd),
         timeout,
         verbose,
@@ -196,32 +291,37 @@ fn main() -> ExitCode {
         }
         Some("help") => {
             match args.get(1).map(String::as_str) {
-                Some("flash") => println!("{FLASH_USAGE}"),
                 None => println!("{USAGE}"),
-                Some(other) => {
-                    eprintln!("opensda: no help for unknown command '{other}'");
-                    return ExitCode::from(2);
-                }
+                Some(c) => match help(c) {
+                    Some(h) => println!("{h}"),
+                    None => {
+                        eprintln!("opensda: no help for unknown command '{c}'");
+                        return ExitCode::from(2);
+                    }
+                },
             }
             ExitCode::SUCCESS
         }
-        Some("flash") => match parse_flash_args(&args[1..], &|k| std::env::var(k).ok()) {
-            Ok(None) => {
-                println!("{FLASH_USAGE}");
-                ExitCode::SUCCESS
-            }
-            Ok(Some(a)) => match run_flash(&a) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => {
-                    eprintln!("opensda: error: {e}");
-                    ExitCode::FAILURE
+        Some(cmd @ ("flash" | "verify" | "erase")) => {
+            let help = help(cmd).unwrap_or_default();
+            match parse_args(cmd, &args[1..], &|k| std::env::var(k).ok()) {
+                Ok(None) => {
+                    println!("{help}");
+                    ExitCode::SUCCESS
                 }
-            },
-            Err(e) => {
-                eprintln!("opensda flash: {e}\n\n{FLASH_USAGE}");
-                ExitCode::from(2)
+                Ok(Some(a)) => match run(&a) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(e) => {
+                        eprintln!("opensda: error: {e}");
+                        ExitCode::FAILURE
+                    }
+                },
+                Err(e) => {
+                    eprintln!("opensda {cmd}: {e}\n\n{help}");
+                    ExitCode::from(2)
+                }
             }
-        },
+        }
         Some(other) => {
             eprintln!("opensda: unknown command '{other}'\n\n{USAGE}");
             ExitCode::from(2)
@@ -243,19 +343,23 @@ fn load_image(path: &Path) -> Result<ihex::Image, Box<dyn Error>> {
     if image.segments.is_empty() {
         return Err(format!("{}: the file contains no data", path.display()).into());
     }
-    Ok(image)
-}
-
-fn run_flash(a: &FlashArgs) -> Result<(), Box<dyn Error>> {
-    let image = load_image(&a.file)?;
     let lo = image.segments.first().map(|s| s.addr as u64).unwrap_or(0);
     let hi = image.segments.last().map(|s| s.end()).unwrap_or(0);
     eprintln!(
         "Image {}: {} bytes in {} segment(s), 0x{lo:08X}..0x{hi:08X}",
-        a.file.display(),
+        path.display(),
         image.total_bytes(),
         image.segments.len()
     );
+    Ok(image)
+}
+
+fn run(a: &Args) -> Result<(), Box<dyn Error>> {
+    // Read and check the image before touching the target.
+    let image = match &a.cmd {
+        Cmd::Flash { file, .. } | Cmd::Verify { file } => Some(load_image(file)?),
+        Cmd::Erase { .. } => None,
+    };
 
     let (mut client, mut server) = match &a.server {
         Some(addr) => {
@@ -266,15 +370,31 @@ fn run_flash(a: &FlashArgs) -> Result<(), Box<dyn Error>> {
         None => connect_or_start(a)?,
     };
 
-    let result = flash::run(
-        &mut client,
-        &image,
-        &flash::Options {
-            verify: a.verify,
-            reset_cmd: a.reset_cmd.clone(),
-            verbose: a.verbose,
-        },
-    );
+    let mut session = || -> Result<(), Box<dyn Error>> {
+        match (&a.cmd, &image) {
+            (Cmd::Flash { verify, .. }, Some(image)) => flash::run(
+                &mut client,
+                image,
+                &flash::Options {
+                    verify: *verify,
+                    verbose: a.verbose,
+                },
+            )?,
+            (Cmd::Verify { .. }, Some(image)) => flash::verify(&mut client, image, a.verbose)?,
+            (Cmd::Erase { ranges, full_check }, _) => erase::run(
+                &mut client,
+                ranges,
+                &erase::Options {
+                    full_check: *full_check,
+                    verbose: a.verbose,
+                },
+            )?,
+            _ => unreachable!("the image is loaded for flash and verify"),
+        }
+        flash::finish(&mut client, a.reset_cmd.as_deref())
+            .map_err(|e| format!("{} succeeded, but {e}", a.cmd.name()).into())
+    };
+    let result = session();
     drop(client);
     if let Some(s) = server.as_mut() {
         s.stop();
@@ -284,7 +404,7 @@ fn run_flash(a: &FlashArgs) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn connect_or_start(a: &FlashArgs) -> Result<(rsp::Client, Option<Server>), Box<dyn Error>> {
+fn connect_or_start(a: &Args) -> Result<(rsp::Client, Option<Server>), Box<dyn Error>> {
     let addr = format!("127.0.0.1:{}", a.port);
     match rsp::Client::connect(&addr, a.timeout, a.verbose) {
         Ok(c) => {
@@ -331,7 +451,7 @@ struct Server {
 }
 
 impl Server {
-    fn start(a: &FlashArgs) -> Result<Server, Box<dyn Error>> {
+    fn start(a: &Args) -> Result<Server, Box<dyn Error>> {
         let bin = a.server_bin.clone().unwrap_or_else(default_server_bin);
         let mut args = vec![
             "-startserver".to_string(),
@@ -400,10 +520,13 @@ impl Server {
                 s.push_str(l);
             }
         }
-        s.push_str(&format!(
-            "\nhint: the server was started with -device={device}; \
-             for another part pass --device or set OPENSDA_DEVICE"
-        ));
+        // Only point at -device when the server complained about the device.
+        if lines.is_empty() || lines.iter().any(|l| l.to_ascii_lowercase().contains("device")) {
+            s.push_str(&format!(
+                "\nhint: the server was started with -device={device}; \
+                 for another part pass --device or set OPENSDA_DEVICE"
+            ));
+        }
         s
     }
 
@@ -437,66 +560,127 @@ fn default_server_bin() -> PathBuf {
 mod tests {
     use super::*;
 
-    fn parse(args: &[&str]) -> Result<Option<FlashArgs>, String> {
+    fn parse(cmd: &str, args: &[&str]) -> Result<Option<Args>, String> {
         let v: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-        parse_flash_args(&v, &|_| None)
+        parse_args(cmd, &v, &|_| None)
     }
 
     #[test]
     fn minimal_invocation() {
-        let a = parse(&["app.hex"]).unwrap().unwrap();
-        assert_eq!(a.file, PathBuf::from("app.hex"));
+        let a = parse("flash", &["app.hex"]).unwrap().unwrap();
+        assert_eq!(
+            a.cmd,
+            Cmd::Flash {
+                file: PathBuf::from("app.hex"),
+                verify: false
+            }
+        );
         assert_eq!(a.port, DEFAULT_PORT);
         assert_eq!(a.server, None);
         assert_eq!(a.device, DEFAULT_DEVICE);
         assert_eq!(a.reset_cmd.as_deref(), Some("reset"));
-        assert!(!a.verify);
     }
 
     #[test]
     fn options_in_both_forms() {
-        let a = parse(&[
-            "--port=3333",
-            "-d",
-            "MPC5748G",
-            "app.hex",
-            "--verify",
-            "--no-reset",
-            "--server-arg",
-            "-speed=5000",
-        ])
+        let a = parse(
+            "flash",
+            &[
+                "--port=3333",
+                "-d",
+                "MPC5748G",
+                "app.hex",
+                "--verify",
+                "--no-reset",
+                "--server-arg",
+                "-speed=5000",
+            ],
+        )
         .unwrap()
         .unwrap();
         assert_eq!(a.port, 3333);
         assert_eq!(a.device, "MPC5748G");
         assert_eq!(a.server_args, vec!["-speed=5000"]);
-        assert!(a.verify);
+        assert!(matches!(a.cmd, Cmd::Flash { verify: true, .. }));
         assert_eq!(a.reset_cmd, None);
     }
 
     #[test]
     fn env_supplies_device() {
         let v = vec!["x.hex".to_string()];
-        let a = parse_flash_args(&v, &|k| (k == "OPENSDA_DEVICE").then(|| "DEV".to_string()))
-            .unwrap()
-            .unwrap();
+        let a = parse_args("verify", &v, &|k| {
+            (k == "OPENSDA_DEVICE").then(|| "DEV".to_string())
+        })
+        .unwrap()
+        .unwrap();
         assert_eq!(a.device, "DEV");
     }
 
     #[test]
+    fn verify_and_erase_commands() {
+        let a = parse("verify", &["-s", "h:1", "app.hex"]).unwrap().unwrap();
+        assert_eq!(
+            a.cmd,
+            Cmd::Verify {
+                file: PathBuf::from("app.hex")
+            }
+        );
+        let a = parse("erase", &[]).unwrap().unwrap();
+        assert_eq!(
+            a.cmd,
+            Cmd::Erase {
+                ranges: vec![],
+                full_check: false
+            }
+        );
+        let a = parse("erase", &["0x1000+0x800", "--full-check", "0x4000..0x5000"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            a.cmd,
+            Cmd::Erase {
+                ranges: vec![
+                    erase::Range {
+                        start: 0x1000,
+                        end: 0x1800
+                    },
+                    erase::Range {
+                        start: 0x4000,
+                        end: 0x5000
+                    }
+                ],
+                full_check: true
+            }
+        );
+    }
+
+    #[test]
     fn rejects_bad_usage() {
-        assert!(parse(&[]).unwrap_err().contains("missing"));
-        assert!(parse(&["a.hex", "b.hex"]).unwrap_err().contains("extra"));
-        assert!(parse(&["--bogus", "a.hex"])
+        assert!(parse("flash", &[]).unwrap_err().contains("missing"));
+        assert!(parse("verify", &[]).unwrap_err().contains("missing"));
+        assert!(parse("flash", &["a.hex", "b.hex"])
+            .unwrap_err()
+            .contains("extra"));
+        assert!(parse("flash", &["--bogus", "a.hex"])
             .unwrap_err()
             .contains("unknown"));
-        assert!(parse(&["a.hex", "--port"]).unwrap_err().contains("needs"));
-        assert!(parse(&["-s", "h:1", "-p", "2", "a.hex"])
+        assert!(parse("flash", &["a.hex", "--port"])
+            .unwrap_err()
+            .contains("needs"));
+        assert!(parse("flash", &["-s", "h:1", "-p", "2", "a.hex"])
             .unwrap_err()
             .contains("either"));
-        assert!(parse(&["--verify=yes", "a.hex"])
+        assert!(parse("flash", &["--verify=yes", "a.hex"])
             .unwrap_err()
             .contains("no value"));
-        assert!(parse(&["-h"]).unwrap().is_none());
+        // Options of one command are unknown to the others.
+        assert!(parse("verify", &["--verify", "a.hex"])
+            .unwrap_err()
+            .contains("unknown"));
+        assert!(parse("flash", &["--full-check", "a.hex"])
+            .unwrap_err()
+            .contains("unknown"));
+        assert!(parse("erase", &["0x1000"]).unwrap_err().contains("START+LEN"));
+        assert!(parse("flash", &["-h"]).unwrap().is_none());
     }
 }

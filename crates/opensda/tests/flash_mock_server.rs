@@ -3,24 +3,61 @@
 //! The mock is written independently of the client's RSP code. It enforces
 //! what a real flash back end needs (writes only to erased, block-aligned
 //! erases, data inside the memory map) and records what the client did.
+//!
+//! With `pe_style` it answers the way P&E's pegdbserver_power_console did on
+//! a real MPC5744P: uppercase hex, `QC0` for `qCRC`, monitor results as one
+//! hex text packet, and flash requests queued until `vFlashDone`, which
+//! erases the whole flash region unless the queued data already matches.
 
 use std::collections::BTreeMap;
 use std::io::{BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Output};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 const FLASH: (u32, u32) = (0x0000_1000, 0x4000);
 const BLOCK: u32 = 0x400;
 const RAM: (u32, u32) = (0x2000_0000, 0x1000);
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone)]
 struct Config {
     no_ack: bool,
     x_packets: bool,
     qcrc: bool,
     /// Flip one bit of the byte written at this address.
     corrupt_at: Option<u32>,
+    packet_size: usize,
+    /// Answer like P&E's server (see the module comment).
+    pe_style: bool,
+    /// With `pe_style`: acknowledge vFlashDone without erasing or writing.
+    lie_erase: bool,
+    /// Memory contents before the session.
+    preload: Vec<(u32, Vec<u8>)>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            no_ack: true,
+            x_packets: true,
+            qcrc: false,
+            corrupt_at: None,
+            packet_size: PACKET_SIZE,
+            pe_style: false,
+            lie_erase: false,
+            preload: Vec::new(),
+        }
+    }
+}
+
+/// P&E's server as seen on the board: PacketSize=480, no qCRC.
+fn pe() -> Config {
+    Config {
+        packet_size: 0x480,
+        pe_style: true,
+        ..Config::default()
+    }
 }
 
 #[derive(Default, Debug)]
@@ -34,6 +71,12 @@ struct Seen {
     flash_done: bool,
     detached: bool,
     max_packet: usize,
+    /// Longest `m` read requested.
+    max_read: u32,
+    /// Bytes received in vFlashWrite packets.
+    flash_written: usize,
+    /// `pe_style`: whole-region erases done at vFlashDone.
+    module_erases: usize,
 }
 
 struct Mock {
@@ -140,6 +183,14 @@ fn serve(listener: TcpListener, cfg: Config) -> Seen {
         ack: true,
     };
     let mut s = Seen::default();
+    for (base, data) in &cfg.preload {
+        for (i, &b) in data.iter().enumerate() {
+            s.mem.insert(base + i as u32, b);
+        }
+    }
+    let in_flash = |a: u32| a >= FLASH.0 && a < FLASH.0 + FLASH.1;
+    // pe_style: vFlashWrite data waiting for vFlashDone.
+    let mut queue: BTreeMap<u32, u8> = BTreeMap::new();
     let mut erased = vec![false; (FLASH.1 / BLOCK) as usize];
     let map = format!(
         "<?xml version=\"1.0\"?><memory-map>\
@@ -152,7 +203,7 @@ fn serve(listener: TcpListener, cfg: Config) -> Seen {
     while let Some(p) = m.recv() {
         s.max_packet = s.max_packet.max(p.len());
         let reply: Vec<u8> = if p.starts_with(b"qSupported") {
-            let mut r = format!("PacketSize={PACKET_SIZE:x};qXfer:memory-map:read+");
+            let mut r = format!("PacketSize={:x};qXfer:memory-map:read+", cfg.packet_size);
             if cfg.no_ack {
                 r.push_str(";QStartNoAckMode+");
             }
@@ -177,27 +228,33 @@ fn serve(listener: TcpListener, cfg: Config) -> Seen {
             assert_eq!((a - FLASH.0) % BLOCK, 0, "erase start not block aligned");
             assert_eq!(l % BLOCK, 0, "erase length not block aligned");
             assert!(a >= FLASH.0 && a + l <= FLASH.0 + FLASH.1);
-            for blk in (a - FLASH.0) / BLOCK..(a - FLASH.0 + l) / BLOCK {
-                erased[blk as usize] = true;
-            }
             s.erases.push((a, l));
+            // pe_style only queues; the erase happens at vFlashDone.
+            if !cfg.pe_style {
+                for blk in (a - FLASH.0) / BLOCK..(a - FLASH.0 + l) / BLOCK {
+                    erased[blk as usize] = true;
+                }
+                s.mem.retain(|&x, _| x < a || x >= a + l);
+            }
             b"OK".to_vec()
         } else if let Some(a) = p.strip_prefix(b"vFlashWrite:") {
             let colon = a.iter().position(|&c| c == b':').unwrap();
             let addr = num(&a[..colon]);
             let data = unescape(&a[colon + 1..]);
+            s.flash_written += data.len();
             let mut ok = true;
             for (i, &b) in data.iter().enumerate() {
                 let x = addr + i as u32;
-                if x < FLASH.0
-                    || x >= FLASH.0 + FLASH.1
-                    || !erased[((x - FLASH.0) / BLOCK) as usize]
-                {
+                if !in_flash(x) || (!cfg.pe_style && !erased[((x - FLASH.0) / BLOCK) as usize]) {
                     ok = false;
                     break;
                 }
                 let b = if cfg.corrupt_at == Some(x) { b ^ 1 } else { b };
-                s.mem.insert(x, b);
+                if cfg.pe_style {
+                    queue.insert(x, b);
+                } else {
+                    s.mem.insert(x, b);
+                }
             }
             if ok {
                 b"OK".to_vec()
@@ -206,6 +263,24 @@ fn serve(listener: TcpListener, cfg: Config) -> Seen {
             }
         } else if p == b"vFlashDone" {
             s.flash_done = true;
+            // Like P&E: nothing queued does nothing; queued data that already
+            // matches the flash is skipped; otherwise the whole region is
+            // erased and the queued data programmed.
+            if cfg.pe_style && !queue.is_empty() && !cfg.lie_erase {
+                let same = queue
+                    .iter()
+                    .all(|(a, b)| s.mem.get(a).copied().unwrap_or(0xff) == *b);
+                if !same {
+                    s.module_erases += 1;
+                    s.mem.retain(|&x, _| !in_flash(x));
+                    for (&a, &b) in &queue {
+                        if b != 0xff {
+                            s.mem.insert(a, b);
+                        }
+                    }
+                }
+            }
+            queue.clear();
             b"OK".to_vec()
         } else if let Some(a) = p.strip_prefix(b"X") {
             if !cfg.x_packets {
@@ -234,10 +309,18 @@ fn serve(listener: TcpListener, cfg: Config) -> Seen {
         } else if let Some(a) = p.strip_prefix(b"m") {
             let (a, l) = a.split_at(a.iter().position(|&c| c == b',').unwrap());
             let (a, l) = (num(a), num(&l[1..]));
+            s.max_read = s.max_read.max(l);
             let bytes: Vec<u8> = (a..a + l)
                 .map(|x| *s.mem.get(&x).unwrap_or(&0xff))
                 .collect();
-            hex(&bytes).into_bytes()
+            if cfg.pe_style {
+                hex(&bytes).to_uppercase().into_bytes()
+            } else {
+                hex(&bytes).into_bytes()
+            }
+        } else if p.starts_with(b"qCRC:") && cfg.pe_style {
+            // P&E parses qCRC as qC.
+            b"QC0".to_vec()
         } else if let Some(a) = p.strip_prefix(b"qCRC:") {
             if !cfg.qcrc {
                 Vec::new()
@@ -252,10 +335,20 @@ fn serve(listener: TcpListener, cfg: Config) -> Seen {
             }
         } else if let Some(h) = p.strip_prefix(b"qRcmd,") {
             let cmd = String::from_utf8(unhex(h)).unwrap();
-            s.monitor.push(cmd);
-            // Console output first, as an O packet, then the final OK.
-            m.send(format!("O{}", hex(b"Resetting target\n")).as_bytes());
-            b"OK".to_vec()
+            s.monitor.push(cmd.clone());
+            if cfg.pe_style {
+                // One hex text packet, never OK, success or not.
+                let txt = if matches!(cmd.as_str(), "reset" | "_reset" | "reset run") {
+                    format!("Command Executed successfully: {cmd}\r\n")
+                } else {
+                    format!("Unrecognized Command: {cmd}\r\n")
+                };
+                hex(txt.as_bytes()).to_uppercase().into_bytes()
+            } else {
+                // Console output first, as an O packet, then the final OK.
+                m.send(format!("O{}", hex(b"Resetting target\n")).as_bytes());
+                b"OK".to_vec()
+            }
         } else if p == b"D" {
             s.detached = true;
             m.send(b"OK");
@@ -342,6 +435,7 @@ fn flashes_in_ack_mode_with_plain_m_writes_and_qcrc_verify() {
         x_packets: false,
         qcrc: true,
         corrupt_at: None,
+        ..Config::default()
     });
     let file = write_hex("ack.hex", &ihex(&image()));
     let out = opensda(&[
@@ -375,6 +469,7 @@ fn flashes_in_no_ack_mode_with_x_writes_and_readback_verify() {
         x_packets: true,
         qcrc: false,
         corrupt_at: None,
+        ..Config::default()
     });
     let file = write_hex("noack.hex", &ihex(&image()));
     let out = opensda(&[
@@ -406,6 +501,7 @@ fn verify_catches_a_bad_byte() {
             x_packets: true,
             qcrc,
             corrupt_at: Some(bad),
+            ..Config::default()
         });
         let file = write_hex(&format!("bad{qcrc}.hex"), &ihex(&image()));
         let out = opensda(&["flash", file.to_str().unwrap(), "-s", &addr, "--verify"]);
@@ -426,6 +522,7 @@ fn no_reset_leaves_target_halted() {
         x_packets: true,
         qcrc: false,
         corrupt_at: None,
+        ..Config::default()
     });
     let file = write_hex("noreset.hex", &ihex(&image()));
     let out = opensda(&["flash", file.to_str().unwrap(), "-s", &addr, "--no-reset"]);
@@ -446,6 +543,7 @@ fn rejects_data_outside_the_memory_map_before_writing() {
         x_packets: true,
         qcrc: false,
         corrupt_at: None,
+        ..Config::default()
     });
     let file = write_hex("outside.hex", &ihex(&[(0x3000_0000, vec![1, 2, 3])]));
     let out = opensda(&["flash", file.to_str().unwrap(), "-s", &addr]);
@@ -471,7 +569,208 @@ fn usage_errors_exit_2() {
     assert_eq!(opensda(&[]).status.code(), Some(2));
     assert_eq!(opensda(&["flash"]).status.code(), Some(2));
     assert_eq!(opensda(&["frobnicate"]).status.code(), Some(2));
-    let help = opensda(&["help", "flash"]);
-    assert!(help.status.success());
-    assert!(String::from_utf8_lossy(&help.stdout).contains("opensda flash [OPTIONS] <FILE.hex>"));
+    assert_eq!(opensda(&["verify"]).status.code(), Some(2));
+    assert_eq!(opensda(&["erase", "0x1000"]).status.code(), Some(2));
+    for (cmd, usage) in [
+        ("flash", "opensda flash [OPTIONS] <FILE.hex>"),
+        ("verify", "opensda verify [OPTIONS] <FILE.hex>"),
+        ("erase", "opensda erase [OPTIONS] [RANGE...]"),
+    ] {
+        let help = opensda(&["help", cmd]);
+        assert!(help.status.success());
+        let text = String::from_utf8_lossy(&help.stdout);
+        assert!(text.contains(usage), "{text}");
+        assert!(text.contains("--server <HOST:PORT>"), "{text}");
+    }
+}
+
+/// Flash data whose every byte is 0xE0..0xEF, so every `m` reply starts with
+/// 'E', like the read that broke read-back verify against P&E's server.
+fn e_image() -> Vec<(u32, Vec<u8>)> {
+    vec![(
+        FLASH.0 + 0x200,
+        (0..0x600u32).map(|i| 0xE0 | (i % 16) as u8).collect(),
+    )]
+}
+
+fn holds(s: &Seen, parts: &[(u32, Vec<u8>)]) -> bool {
+    parts.iter().all(|(base, data)| {
+        data.iter()
+            .enumerate()
+            .all(|(i, b)| s.mem.get(&(base + i as u32)) == Some(b))
+    })
+}
+
+fn flash_is_blank(s: &Seen) -> bool {
+    s.mem
+        .iter()
+        .all(|(&a, &b)| a < FLASH.0 || a >= FLASH.0 + FLASH.1 || b == 0xff)
+}
+
+fn stderr_of(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn flashes_and_verifies_against_a_pe_style_server() {
+    let (addr, h) = start(pe());
+    let file = write_hex("pe.hex", &ihex(&e_image()));
+    let out = opensda(&["flash", file.to_str().unwrap(), "-s", &addr, "--verify"]);
+    let stderr = stderr_of(&out);
+    assert!(out.status.success(), "{stderr}");
+    let s = h.join().unwrap();
+    assert!(holds(&s, &e_image()));
+    assert_eq!(s.module_erases, 1);
+    // A read's hex reply plus framing must fit PacketSize: P&E breaks otherwise.
+    assert!(
+        s.max_read > 0 && s.max_read as usize * 2 + 4 <= 0x480,
+        "read of {:#x} bytes",
+        s.max_read
+    );
+    assert!(stderr.contains("read back"), "{stderr}");
+    assert!(stderr.contains("Command Executed successfully: reset"), "{stderr}");
+    assert_eq!(s.monitor, vec!["reset"]);
+    assert!(s.detached);
+}
+
+#[test]
+fn unrecognized_reset_command_fails_after_programming() {
+    let (addr, h) = start(pe());
+    let file = write_hex("pe-rset.hex", &ihex(&e_image()));
+    let out = opensda(&["flash", file.to_str().unwrap(), "-s", &addr, "--reset-cmd", "rset"]);
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("flash succeeded, but monitor rset failed: Unrecognized Command: rset"),
+        "{stderr}"
+    );
+    assert!(holds(&h.join().unwrap(), &e_image()));
+}
+
+#[test]
+fn verify_command_reads_without_writing() {
+    let file = write_hex("verify.hex", &ihex(&e_image()));
+    let (addr, h) = start(Config {
+        preload: e_image(),
+        ..pe()
+    });
+    let out = opensda(&["verify", file.to_str().unwrap(), "-s", &addr]);
+    let stderr = stderr_of(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("Verifying"), "{stderr}");
+    let s = h.join().unwrap();
+    assert!(s.erases.is_empty() && s.flash_written == 0 && !s.flash_done);
+    assert!(!s.used_x && !s.used_m);
+    assert_eq!(s.monitor, vec!["reset"]);
+
+    let mut bad = e_image();
+    bad[0].1[0x123] ^= 0x10;
+    let (addr, h) = start(Config {
+        preload: bad,
+        ..pe()
+    });
+    let out = opensda(&["verify", file.to_str().unwrap(), "-s", &addr]);
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("verify failed at 0x{:08X}", FLASH.0 + 0x200 + 0x123)),
+        "{stderr}"
+    );
+    h.join().unwrap();
+}
+
+#[test]
+fn erase_makes_a_deferred_erase_server_erase() {
+    let (addr, h) = start(Config {
+        preload: image(),
+        ..pe()
+    });
+    let out = opensda(&["erase", "-s", &addr]);
+    let stderr = stderr_of(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("No range given"), "{stderr}");
+    assert!(stderr.contains("Erasing 0x00001000..0x00005000"), "{stderr}");
+    assert!(stderr.contains("sampled pages read back"), "{stderr}");
+    let s = h.join().unwrap();
+    assert!(flash_is_blank(&s));
+    assert_eq!(s.module_erases, 1);
+    assert_eq!(s.erases, vec![(FLASH.0, FLASH.1)]);
+    assert_eq!(s.flash_written, FLASH.1 as usize);
+    // RAM is not touched.
+    assert_eq!(s.mem.get(&(RAM.0 + 0x40)), Some(&b'$'));
+}
+
+#[test]
+fn erase_of_blank_flash_is_skipped_by_a_deferred_erase_server() {
+    let (addr, h) = start(pe());
+    let out = opensda(&["erase", "-s", &addr, "--no-reset"]);
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let s = h.join().unwrap();
+    assert!(s.flash_done && s.module_erases == 0 && s.monitor.is_empty());
+}
+
+#[test]
+fn erase_catches_a_server_that_acknowledges_but_does_not_erase() {
+    let (addr, h) = start(Config {
+        preload: image(),
+        lie_erase: true,
+        ..pe()
+    });
+    let out = opensda(&["erase", "-s", &addr]);
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("blank check failed"), "{stderr}");
+    assert!(stderr.contains("not blank"), "{stderr}");
+    h.join().unwrap();
+}
+
+#[test]
+fn erase_range_on_an_immediate_erase_server_with_qcrc() {
+    let (addr, h) = start(Config {
+        qcrc: true,
+        preload: image(),
+        ..Config::default()
+    });
+    let out = opensda(&["erase", "0x1200+0x10", "-s", &addr]);
+    let stderr = stderr_of(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("qCRC"), "{stderr}");
+    let s = h.join().unwrap();
+    // 0x1200..0x1210 widens to the whole 0x400 block.
+    assert_eq!(s.erases, vec![(0x1000, 0x400)]);
+    assert!(s.used_qcrc);
+    assert!((0x1000..0x1400).all(|a| *s.mem.get(&a).unwrap_or(&0xff) == 0xff));
+    // The next block keeps its data.
+    let (base, data) = &image()[0];
+    assert_eq!(s.mem.get(&0x1400), Some(&data[(0x1400 - base) as usize]));
+}
+
+#[test]
+fn erase_rejects_ram() {
+    let (addr, h) = start(Config::default());
+    let out = opensda(&["erase", "0x20000000+0x10", "-s", &addr]);
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("RAM"), "{stderr}");
+    let s = h.join().unwrap();
+    assert!(s.erases.is_empty() && s.flash_written == 0);
+}
+
+#[test]
+fn a_server_that_never_answers_fails_fast() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    let t = thread::spawn(move || {
+        let (sock, _) = l.accept().unwrap();
+        thread::sleep(Duration::from_secs(3));
+        drop(sock);
+    });
+    let file = write_hex("silent.hex", &ihex(&image()));
+    let t0 = Instant::now();
+    let out = opensda(&["flash", file.to_str().unwrap(), "-s", &addr, "--timeout", "1"]);
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("did not answer within 1s"), "{stderr}");
+    assert!(t0.elapsed() < Duration::from_secs(3));
+    t.join().unwrap();
 }

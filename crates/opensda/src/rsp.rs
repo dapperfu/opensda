@@ -19,6 +19,11 @@ const MAX_RETRIES: usize = 5;
 /// Bulk writes end on this boundary when they can, so flash back ends
 /// receive whole C55 pages.
 const WRITE_ALIGN: u64 = 32;
+/// Longest wait for the server to answer the connection handshake. A server
+/// that accepts the TCP connection but never answers (for example a
+/// single-session server already in use) fails after this long instead of
+/// the full reply timeout.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub enum Error {
@@ -27,6 +32,8 @@ pub enum Error {
     Protocol(String),
     /// The server answered with an error reply (`Exx` or `E.msg`).
     Remote(String),
+    /// No reply within the read timeout.
+    Timeout,
 }
 
 impl fmt::Display for Error {
@@ -34,6 +41,7 @@ impl fmt::Display for Error {
         match self {
             Error::Io(e) => write!(f, "{e}"),
             Error::Protocol(m) | Error::Remote(m) => write!(f, "{m}"),
+            Error::Timeout => write!(f, "timed out waiting for the server"),
         }
     }
 }
@@ -84,7 +92,8 @@ impl Client {
             }
         };
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(reply_timeout))?;
+        let handshake_timeout = reply_timeout.min(HANDSHAKE_TIMEOUT);
+        stream.set_read_timeout(Some(handshake_timeout))?;
         let mut client = Client {
             reader: BufReader::new(stream.try_clone()?),
             writer: stream,
@@ -94,7 +103,17 @@ impl Client {
             x_supported: None,
             trace,
         };
-        client.handshake()?;
+        match client.handshake() {
+            Err(Error::Timeout) => {
+                return Err(Error::Protocol(format!(
+                    "the server accepted the connection but did not answer within {}s \
+                     (is another debugger already connected to it?)",
+                    handshake_timeout.as_secs_f64()
+                )))
+            }
+            r => r?,
+        }
+        client.writer.set_read_timeout(Some(reply_timeout))?;
         Ok(client)
     }
 
@@ -190,7 +209,7 @@ impl Client {
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) =>
             {
-                Err(Error::Protocol("timed out waiting for the server".into()))
+                Err(Error::Timeout)
             }
             Err(e) => Err(e.into()),
         }
@@ -300,7 +319,9 @@ impl Client {
                 b"" => return Ok(None),
                 b"OK" => break,
                 [b'O', hex @ ..] if !hex.is_empty() => out.extend(from_hex(hex)?),
-                [b'E', ..] => return Err(expect_ok(&r, &format!("monitor {cmd}")).unwrap_err()),
+                r if is_error_reply(r) => {
+                    return Err(expect_ok(r, &format!("monitor {cmd}")).unwrap_err())
+                }
                 // Final output as hex; some servers send plain text instead.
                 other => {
                     out.extend(from_hex(other).unwrap_or_else(|_| other.to_vec()));
@@ -311,25 +332,24 @@ impl Client {
         Ok(Some(String::from_utf8_lossy(&out).into_owned()))
     }
 
-    /// GDB's CRC-32 of target memory, or `None` when `qCRC` is unsupported.
+    /// GDB's CRC-32 of target memory, or `None` when the server does not
+    /// compute it.
+    ///
+    /// Any reply other than `C<crc>` or an error counts as "unsupported":
+    /// P&E's server, for one, parses `qCRC` as `qC` and answers `QC0`.
     pub fn crc(&mut self, addr: u64, len: u64) -> Result<Option<u32>> {
         let r = self.request(format!("qCRC:{addr:x},{len:x}").as_bytes())?;
-        match r.first() {
-            None => Ok(None),
-            Some(b'C') => {
-                let txt = String::from_utf8_lossy(&r[1..]);
-                u32::from_str_radix(&txt, 16)
-                    .map(Some)
-                    .map_err(|_| Error::Protocol(format!("bad qCRC reply {txt:?}")))
-            }
-            _ => {
-                expect_ok(&r, &format!("qCRC at 0x{addr:08x}"))?;
-                Err(Error::Protocol(format!(
-                    "unexpected qCRC reply {}",
-                    printable(&r)
-                )))
-            }
+        if is_error_reply(&r) {
+            return Err(expect_ok(&r, &format!("qCRC at 0x{addr:08x}")).unwrap_err());
         }
+        let crc = r
+            .strip_prefix(b"C")
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u32::from_str_radix(h, 16).ok());
+        if crc.is_none() && self.trace {
+            eprintln!("qCRC answered {}; treating it as unsupported", printable(&r));
+        }
+        Ok(crc)
     }
 
     // -----------------------------------------------------------------
@@ -337,13 +357,23 @@ impl Client {
     // -----------------------------------------------------------------
 
     pub fn read_memory(&mut self, addr: u64, len: usize) -> Result<Vec<u8>> {
+        // The hex reply plus its framing must fit in PacketSize: P&E's server
+        // breaks the session when asked for more. Round down to whole pages.
         let max = (self.packet_size.saturating_sub(4) / 2).clamp(16, 0x1000);
+        let max = if max >= 2 * WRITE_ALIGN as usize {
+            max & !(WRITE_ALIGN as usize - 1)
+        } else {
+            max
+        };
         let mut out = Vec::with_capacity(len);
         while out.len() < len {
             let a = addr + out.len() as u64;
             let n = (len - out.len()).min(max);
             let r = self.request(format!("m{a:x},{n:x}").as_bytes())?;
-            if r.first() == Some(&b'E') || r.is_empty() {
+            // Hex data may itself start with 'E' (any byte 0xE0..0xEF, in
+            // uppercase as P&E's server sends it), so only `Exx`/`E.msg`
+            // are errors.
+            if r.is_empty() || is_error_reply(&r) {
                 expect_ok(&r, &format!("reading memory at 0x{a:08x}"))?;
             }
             let bytes = from_hex(&r)?;
@@ -453,7 +483,7 @@ impl Client {
         match self.read_packet() {
             Ok(r) if r.is_empty() || r == b"OK" => Ok(()),
             Ok(r) => expect_ok(&r, "detaching"),
-            Err(Error::Protocol(_)) | Err(Error::Io(_)) => Ok(()),
+            Err(Error::Protocol(_)) | Err(Error::Io(_)) | Err(Error::Timeout) => Ok(()),
             Err(e) => Err(e),
         }
     }
@@ -462,6 +492,15 @@ impl Client {
 // ---------------------------------------------------------------------
 // Encoding helpers
 // ---------------------------------------------------------------------
+
+/// True for an error reply: `E` followed by two hex digits, or `E.msg`.
+fn is_error_reply(reply: &[u8]) -> bool {
+    match reply {
+        [b'E', b'.', ..] => true,
+        [b'E', a, b] => a.is_ascii_hexdigit() && b.is_ascii_hexdigit(),
+        _ => false,
+    }
+}
 
 /// Map a reply to `Ok(())` when it is `OK`, or to a descriptive error.
 fn expect_ok(reply: &[u8], what: &str) -> Result<()> {
@@ -664,6 +703,17 @@ mod tests {
     fn crc_matches_gdb() {
         // GDB's crc32 of "123456789" (CRC-32/MPEG-2).
         assert_eq!(gdb_crc32(b"123456789", 0xffff_ffff), 0x0376_E6E7);
+    }
+
+    #[test]
+    fn error_replies_versus_hex_data() {
+        assert!(is_error_reply(b"E01"));
+        assert!(is_error_reply(b"E.flash locked"));
+        // Memory data that happens to start with 0xE0, as P&E sends it.
+        assert!(!is_error_reply(b"E00073A0E10050FF"));
+        assert!(!is_error_reply(b"E0"));
+        assert!(!is_error_reply(b"EZZ"));
+        assert!(!is_error_reply(b"OK"));
     }
 
     #[test]
