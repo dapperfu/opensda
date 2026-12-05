@@ -80,11 +80,11 @@ make deb
 sudo dpkg -i target/opensda_*.deb
 ```
 
-The package installs both programs in `/opt/nxp/opensda/bin` and a udev rule
+The package installs both programs in `/opt/e200-toolchain/bin` and a udev rule
 (`/usr/lib/udev/rules.d/60-opensda.rules`) that lets the user at the console
 and members of `plugdev` open the probe. Nothing else is needed at run time:
 the device tables and reset scripts are built into the server.
-`/opt/nxp/opensda/bin` is not put on `PATH`. `packaging/build-deb.sh` lists
+`/opt/e200-toolchain/bin` is not put on `PATH`. `packaging/build-deb.sh` lists
 the overrides (install directory, version, maintainer).
 
 ## Flashing a HEX file

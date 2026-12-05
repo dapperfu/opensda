@@ -3,7 +3,7 @@
 #
 # Usage: packaging/build-deb.sh
 # Environment:
-#   DEB_PREFIX      install directory (default /opt/nxp/opensda)
+#   DEB_PREFIX      install directory (default /opt/e200-toolchain)
 #   DEB_VERSION     package version (default <crate version>~git<date>.<commit>[.dirty])
 #   DEB_MAINTAINER  Maintainer field (default <user> <user@host>)
 #
@@ -19,7 +19,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-PREFIX=${DEB_PREFIX:-/opt/nxp/opensda}
+PREFIX=${DEB_PREFIX:-/opt/e200-toolchain}
 ARCH=$(dpkg --print-architecture)
 if [ -z "${DEB_VERSION:-}" ]; then
     DEB_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/opensda-server/Cargo.toml)
