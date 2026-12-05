@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>opensda: a free simulator and debug stack for embedded processors</title>
+  <meta name="description" content="An open, free simulation and debug stack for safety-class embedded processors, starting with the NXP MPC5744P and its DEVKIT. Learn SIL and HIL on your desktop.">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    :root {
+      --ink: #10181f;
+      --ink-2: #1b2832;
+      --signal: #ff6a13;
+      --signal-soft: #fff1e8;
+      --trace: #2bb3a3;
+    }
+    body { color: #1d252c; }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .eyebrow {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: .8rem; letter-spacing: .12em; text-transform: uppercase;
+      color: var(--signal);
+    }
+    .navbar { background: var(--ink); }
+    .hero {
+      background:
+        linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px) 0 0 / 100% 32px,
+        linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px) 0 0 / 32px 100%,
+        var(--ink);
+      color: #eef2f4;
+    }
+    .hero h1 { letter-spacing: -.02em; text-wrap: balance; }
+    .hero .lead { color: #b9c4cb; max-width: 44rem; }
+    .btn-signal { background: var(--signal); border-color: var(--signal); color: #fff; }
+    .btn-signal:hover, .btn-signal:focus { background: #e25a08; border-color: #e25a08; color: #fff; }
+    .terminal {
+      background: #0a1015; border: 1px solid #2a3944; border-radius: .5rem;
+      color: #cfd8dd; font-size: .85rem;
+    }
+    .terminal .bar { border-bottom: 1px solid #2a3944; color: #7d8b94; }
+    .terminal .p { color: var(--trace); }
+    .terminal .c { color: #6b7a84; }
+    section { scroll-margin-top: 4.5rem; }
+    .section-dark { background: var(--ink-2); color: #e7ecef; }
+    .section-dark .text-secondary { color: #a9b6be !important; }
+    .wall { border-left: 3px solid var(--signal); }
+    .card { border-color: #e3e7ea; }
+    .rung {
+      border: 1px solid #33444f; border-radius: .5rem; background: rgba(255,255,255,.03);
+    }
+    .rung .tag { color: var(--trace); }
+    .status-dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; margin-right: .5rem; }
+    .dot-done { background: var(--trace); }
+    .dot-wip { background: var(--signal); }
+    .dot-plan { background: #b6c0c7; }
+    .bg-signal-soft { background: var(--signal-soft); }
+    footer { background: var(--ink); color: #8f9da6; }
+    footer a { color: #cfd8dd; }
+  </style>
+</head>
+<body>
+
+<nav class="navbar navbar-expand-md navbar-dark sticky-top">
+  <div class="container">
+    <a class="navbar-brand font-mono" href="#top">opensda</a>
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#nav" aria-controls="nav" aria-expanded="false" aria-label="Toggle navigation">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+    <div class="collapse navbar-collapse" id="nav">
+      <ul class="navbar-nav ms-auto">
+        <li class="nav-item"><a class="nav-link" href="#why">Why now</a></li>
+        <li class="nav-item"><a class="nav-link" href="#who">Who it's for</a></li>
+        <li class="nav-item"><a class="nav-link" href="#loop">SIL &amp; HIL</a></li>
+        <li class="nav-item"><a class="nav-link" href="#scope">Scope</a></li>
+        <li class="nav-item"><a class="nav-link" href="#status">Status</a></li>
+        <li class="nav-item"><a class="nav-link" href="https://github.com/dapperfu/opensda">GitHub</a></li>
+      </ul>
+    </div>
+  </div>
+</nav>
+
+<header id="top" class="hero py-5">
+  <div class="container py-lg-5">
+    <div class="row align-items-center g-5">
+      <div class="col-lg-7">
+        <p class="eyebrow mb-3">Open source &middot; MIT &middot; Rust</p>
+        <h1 class="display-4 fw-bold mb-4">The processors that run cars, factories and aircraft shouldn't be locked away from the people learning to program them.</h1>
+        <p class="lead mb-4">opensda is building a free, openly available simulation and debug stack for safety-class embedded processors. One $100 devboard, an LLVM toolchain and QEMU are enough to learn the software-in-the-loop and hardware-in-the-loop process at your own desk.</p>
+        <div class="d-flex flex-wrap gap-2">
+          <a class="btn btn-signal btn-lg" href="https://github.com/dapperfu/opensda">Get the source</a>
+          <a class="btn btn-outline-light btn-lg" href="#why">Read the case</a>
+        </div>
+      </div>
+      <div class="col-lg-5">
+        <div class="terminal font-mono">
+          <div class="bar px-3 py-2">the same GDB session, two targets</div>
+          <pre class="m-0 p-3"><span class="c"># software in the loop: simulated MPC5744P (planned)</span>
+<span class="p">$</span> gdb app.elf -ex "target remote :1234"
+
+<span class="c"># hardware in the loop: DEVKIT over OpenSDA</span>
+<span class="p">$</span> pegdbserver_power_console \
+    -device=MPC5744P -startserver \
+    -interface=OPENSDA -serverport=7224
+<span class="p">$</span> gdb app.elf -ex "target remote :7224"</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+
+<section id="why" class="py-5">
+  <div class="container py-lg-4">
+    <p class="eyebrow mb-2">The burning platform</p>
+    <h2 class="fw-bold mb-3">Safety-critical embedded work has an entry fee, and beginners can't pay it.</h2>
+    <p class="fs-5 text-secondary col-lg-9 mb-5">Web and cloud developers learn on free compilers, free emulators and free tutorials. Someone who wants to write engine, drive or flight control software meets a different world: the chips are specialised, and the tools around them are closed, licensed per seat and sold to companies rather than to individuals.</p>
+
+    <div class="row g-4">
+      <div class="col-md-6 col-lg-3">
+        <div class="wall ps-3 h-100">
+          <h3 class="h5 fw-bold">No simulator you can just download</h3>
+          <p class="text-secondary mb-0">Simulators and virtual prototypes for automotive-class microcontrollers are commercial products. Without one, every experiment needs hardware on the desk.</p>
+        </div>
+      </div>
+      <div class="col-md-6 col-lg-3">
+        <div class="wall ps-3 h-100">
+          <h3 class="h5 fw-bold">Closed debug tooling</h3>
+          <p class="text-secondary mb-0">The DEVKIT's on-board probe speaks an undocumented protocol, served by a closed x86 binary tied to an old USB library and a vendor IDE install. You can't read it, port it or fix it.</p>
+        </div>
+      </div>
+      <div class="col-md-6 col-lg-3">
+        <div class="wall ps-3 h-100">
+          <h3 class="h5 fw-bold">HIL rigs live in company labs</h3>
+          <p class="text-secondary mb-0">Hardware-in-the-loop testing is how this industry proves software. The rigs are expensive and shared, so most engineers first touch one after they are hired.</p>
+        </div>
+      </div>
+      <div class="col-md-6 col-lg-3">
+        <div class="wall ps-3 h-100">
+          <h3 class="h5 fw-bold">A skills gap that feeds itself</h3>
+          <p class="text-secondary mb-0">Employers want experience with these processors and this process. Students can't get that experience without the employer's tools. Hobby boards teach a different architecture and a different workflow.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="bg-signal-soft rounded-3 p-4 p-lg-5 mt-5">
+      <p class="fs-4 fw-semibold mb-2">The fix is not another tutorial. It is a toolchain anyone can install.</p>
+      <p class="mb-0 text-secondary">If the simulator, the compiler and the debug server are all free and open, the only thing left to buy is the board, and even that becomes optional for the first weeks of learning.</p>
+    </div>
+  </div>
+</section>
+
+<section id="who" class="py-5 bg-body-tertiary">
+  <div class="container py-lg-4">
+    <div class="row g-5 align-items-start">
+      <div class="col-lg-5">
+        <p class="eyebrow mb-2">Who it's for</p>
+        <h2 class="fw-bold mb-3">Students who want to break into automotive, industrial and aerospace.</h2>
+        <p class="text-secondary">The goal is a path from "I know C" to "I have built, simulated, flashed and debugged firmware on the kind of processor this industry ships", with nothing in the way but a $100 devboard.</p>
+      </div>
+      <div class="col-lg-7">
+        <div class="row g-3">
+          <div class="col-sm-4">
+            <div class="card h-100">
+              <div class="card-body">
+                <h3 class="h6 fw-bold">Automotive</h3>
+                <p class="small text-secondary mb-0">Powertrain, chassis and battery controllers. The MPC5744P was designed for exactly these safety applications.</p>
+              </div>
+            </div>
+          </div>
+          <div class="col-sm-4">
+            <div class="card h-100">
+              <div class="card-body">
+                <h3 class="h6 fw-bold">Industrial</h3>
+                <p class="small text-secondary mb-0">Motor drives, inverters and safety controllers, where the same lockstep, fault-handling ideas apply.</p>
+              </div>
+            </div>
+          </div>
+          <div class="col-sm-4">
+            <div class="card h-100">
+              <div class="card-body">
+                <h3 class="h6 fw-bold">Aerospace</h3>
+                <p class="small text-secondary mb-0">Model-based development and in-the-loop verification are the daily process. Learn it before the interview.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="small text-secondary mt-3 mb-0">It is equally for working engineers who want tools they can read, script and run on any machine.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="loop" class="py-5 section-dark">
+  <div class="container py-lg-4">
+    <p class="eyebrow mb-2">The process, on your desktop</p>
+    <h2 class="fw-bold mb-3">Learn SIL and HIL the way the industry runs them.</h2>
+    <p class="fs-5 text-secondary col-lg-9 mb-5">Control software is verified in stages, each one closer to the real product. With LLVM and QEMU the early stages run on a laptop; the DEVKIT covers the last one.</p>
+
+    <div class="row g-3">
+      <div class="col-lg-4">
+        <div class="rung p-4 h-100">
+          <p class="tag font-mono small mb-2">01 &middot; BUILD</p>
+          <h3 class="h5 fw-bold">LLVM toolchain</h3>
+          <p class="text-secondary mb-0">Compile firmware for the target with a free, open compiler: no licence server and no vendor IDE required to produce an image.</p>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="rung p-4 h-100">
+          <p class="tag font-mono small mb-2">02 &middot; SOFTWARE IN THE LOOP</p>
+          <h3 class="h5 fw-bold">QEMU as the processor</h3>
+          <p class="text-secondary mb-0">Run that image on a simulated MPC5744P. Step it in GDB, script test cases, and close the loop against a plant model, all without hardware.</p>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="rung p-4 h-100">
+          <p class="tag font-mono small mb-2">03 &middot; HARDWARE IN THE LOOP</p>
+          <h3 class="h5 fw-bold">The real DEVKIT</h3>
+          <p class="text-secondary mb-0">Flash the same image to the board through its on-board OpenSDA probe and debug it with the same GDB commands you used against the simulator.</p>
+        </div>
+      </div>
+    </div>
+    <p class="text-secondary mt-4 mb-0">One debugger interface across both targets is the point: what you learn in simulation carries straight over to silicon.</p>
+  </div>
+</section>
+
+<section id="scope" class="py-5">
+  <div class="container py-lg-4">
+    <div class="row g-5">
+      <div class="col-lg-6">
+        <p class="eyebrow mb-2">Scope</p>
+        <h2 class="fw-bold mb-3">One chip, one board, on purpose.</h2>
+        <p class="text-secondary">Today the project targets only the <strong>NXP MPC5744P</strong> and its development board, the <strong>DEVKIT-MPC5744P</strong>. The reason is practical: that board is all the hardware a developer on this project has access to, and nothing here is claimed to work unless it has been tried on real silicon.</p>
+        <p class="text-secondary mb-0">Other e200-family parts and other probes are natural next steps. They need people with those boards on their desks. If that's you, that is the most useful contribution you can make.</p>
+      </div>
+      <div class="col-lg-6">
+        <div class="card">
+          <div class="card-header font-mono small bg-transparent">current target</div>
+          <ul class="list-group list-group-flush">
+            <li class="list-group-item d-flex justify-content-between gap-3"><span class="text-secondary">Processor</span><span class="text-end">NXP MPC5744P</span></li>
+            <li class="list-group-item d-flex justify-content-between gap-3"><span class="text-secondary">Core</span><span class="text-end">Power Architecture e200z4, VLE code</span></li>
+            <li class="list-group-item d-flex justify-content-between gap-3"><span class="text-secondary">Board</span><span class="text-end">DEVKIT-MPC5744P, about $100</span></li>
+            <li class="list-group-item d-flex justify-content-between gap-3"><span class="text-secondary">Probe</span><span class="text-end">On-board P&amp;E OpenSDA, over USB</span></li>
+            <li class="list-group-item d-flex justify-content-between gap-3"><span class="text-secondary">Debug path</span><span class="text-end">JTAG &rarr; OnCE &rarr; Nexus3</span></li>
+            <li class="list-group-item d-flex justify-content-between gap-3"><span class="text-secondary">Host</span><span class="text-end">Linux</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="status" class="py-5 bg-body-tertiary">
+  <div class="container py-lg-4">
+    <p class="eyebrow mb-2">Status</p>
+    <h2 class="fw-bold mb-3">Early, and honest about it.</h2>
+    <p class="text-secondary col-lg-9 mb-4">This is not usable end to end yet. The work so far is on the hardware side of the loop: replacing the closed debug server. The simulator and compiler pieces are the roadmap.</p>
+
+    <div class="row g-4">
+      <div class="col-lg-4">
+        <div class="card h-100">
+          <div class="card-body">
+            <h3 class="h6 fw-bold"><span class="status-dot dot-done"></span>In the repository</h3>
+            <ul class="small text-secondary ps-3 mb-0">
+              <li>GDB remote protocol server that accepts the vendor server's command-line flags</li>
+              <li>OpenSDA USB transport and probe identification</li>
+              <li>e200z4 OnCE and C55 flash drivers, with a JTAG/OnCE simulator for testing</li>
+              <li><code>opensda flash</code> client, tested against a mock server</li>
+              <li>USB shim for observing or faking probe traffic</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="card h-100">
+          <div class="card-body">
+            <h3 class="h6 fw-bold"><span class="status-dot dot-wip"></span>In progress</h3>
+            <ul class="small text-secondary ps-3 mb-0">
+              <li>Mapping the probe firmware's debug commands from real-board captures</li>
+              <li>Halt, step, register and memory access on the actual DEVKIT</li>
+              <li>Flash programming on real hardware</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="card h-100">
+          <div class="card-body">
+            <h3 class="h6 fw-bold"><span class="status-dot dot-plan"></span>Planned</h3>
+            <ul class="small text-secondary ps-3 mb-0">
+              <li>QEMU model of the MPC5744P for software-in-the-loop runs</li>
+              <li>LLVM-based build flow for the target</li>
+              <li>Worked SIL-to-HIL examples for students</li>
+              <li>More e200 parts and boards, as hardware becomes available</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="text-center mt-5">
+      <a class="btn btn-signal btn-lg" href="https://github.com/dapperfu/opensda">Follow or contribute on GitHub</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="py-4">
+  <div class="container small">
+    <p class="mb-1">MIT licensed. <a href="https://github.com/dapperfu/opensda">github.com/dapperfu/opensda</a></p>
+    <p class="mb-0">Not affiliated with NXP or P&amp;E Microcomputer Systems. Contains no P&amp;E code; the protocol work comes from observing USB traffic and studying how the original tool behaves.</p>
+  </div>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
