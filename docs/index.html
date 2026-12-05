@@ -51,7 +51,6 @@
     .rung .tag { color: var(--trace); }
     .status-dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; margin-right: .5rem; }
     .dot-done { background: var(--trace); }
-    .dot-wip { background: var(--signal); }
     .dot-plan { background: #b6c0c7; }
     .bg-signal-soft { background: var(--signal-soft); }
     footer { background: var(--ink); color: #8f9da6; }
@@ -98,7 +97,7 @@
 <span class="p">$</span> gdb app.elf -ex "target remote :1234"
 
 <span class="c"># hardware in the loop: DEVKIT over OpenSDA</span>
-<span class="p">$</span> pegdbserver_power_console \
+<span class="p">$</span> opensda-server \
     -device=MPC5744P -startserver \
     -interface=OPENSDA -serverport=7224
 <span class="p">$</span> gdb app.elf -ex "target remote :7224"</pre>
@@ -126,7 +125,7 @@
       <div class="col-md-6 col-lg-3">
         <div class="wall ps-3 h-100">
           <h3 class="h5 fw-bold">Closed debug tooling</h3>
-          <p class="text-secondary mb-0">The DEVKIT's on-board probe speaks an undocumented protocol, served by a closed x86 binary tied to an old USB library and a vendor IDE install. You can't read it, port it or fix it.</p>
+          <p class="text-secondary mb-0">The DEVKIT's on-board probe speaks an undocumented protocol. The vendor's server for it is a closed x86 binary tied to an old USB library and an IDE install. You can't read it, port it or fix it.</p>
         </div>
       </div>
       <div class="col-md-6 col-lg-3">
@@ -253,45 +252,34 @@
 <section id="status" class="py-5 bg-body-tertiary">
   <div class="container py-lg-4">
     <p class="eyebrow mb-2">Status</p>
-    <h2 class="fw-bold mb-3">Early, and honest about it.</h2>
-    <p class="text-secondary col-lg-9 mb-4">This is not usable end to end yet. The work so far is on the hardware side of the loop: replacing the closed debug server. The simulator and compiler pieces are the roadmap.</p>
+    <h2 class="fw-bold mb-3">The hardware half works. The simulator half is next.</h2>
+    <p class="text-secondary col-lg-9 mb-4">The work so far replaced the closed debug server, so the real board can be driven with open tools. The simulator and the compiler flow are the roadmap, and are not in the repository yet.</p>
 
     <div class="row g-4">
-      <div class="col-lg-4">
+      <div class="col-lg-6">
         <div class="card h-100">
           <div class="card-body">
-            <h3 class="h6 fw-bold"><span class="status-dot dot-done"></span>In the repository</h3>
+            <h3 class="h6 fw-bold"><span class="status-dot dot-done"></span>Works today on a DEVKIT-MPC5744P</h3>
             <ul class="small text-secondary ps-3 mb-0">
-              <li>GDB remote protocol server that accepts the vendor server's command-line flags</li>
-              <li>OpenSDA USB transport and probe identification</li>
-              <li>e200z4 OnCE and C55 flash drivers, with a JTAG/OnCE simulator for testing</li>
-              <li><code>opensda flash</code> client, tested against a mock server</li>
-              <li>USB shim for observing or faking probe traffic</li>
+              <li><code>opensda-server</code>, a pure-Rust GDB server that takes the vendor server's command-line flags, so existing IDE launch configurations keep working</li>
+              <li>Debugging, loading to RAM and programming code flash, checked side by side against the vendor's server on the board</li>
+              <li><code>opensda</code> client: flash, verify and erase an Intel HEX image in one command</li>
+              <li>Faster than the original at start-up, memory transfers, stepping and flash loads</li>
+              <li>Debian package with the udev rule included</li>
+              <li>Tools for recording and replaying probe and GDB traffic, and for re-running the comparison yourself</li>
             </ul>
           </div>
         </div>
       </div>
-      <div class="col-lg-4">
-        <div class="card h-100">
-          <div class="card-body">
-            <h3 class="h6 fw-bold"><span class="status-dot dot-wip"></span>In progress</h3>
-            <ul class="small text-secondary ps-3 mb-0">
-              <li>Mapping the probe firmware's debug commands from real-board captures</li>
-              <li>Halt, step, register and memory access on the actual DEVKIT</li>
-              <li>Flash programming on real hardware</li>
-            </ul>
-          </div>
-        </div>
-      </div>
-      <div class="col-lg-4">
+      <div class="col-lg-6">
         <div class="card h-100">
           <div class="card-body">
             <h3 class="h6 fw-bold"><span class="status-dot dot-plan"></span>Planned</h3>
             <ul class="small text-secondary ps-3 mb-0">
               <li>QEMU model of the MPC5744P for software-in-the-loop runs</li>
-              <li>LLVM-based build flow for the target</li>
-              <li>Worked SIL-to-HIL examples for students</li>
-              <li>More e200 parts and boards, as hardware becomes available</li>
+              <li>LLVM-based build flow for the target, so no vendor toolchain is needed</li>
+              <li>Worked SIL-to-HIL examples written for students</li>
+              <li>Flash programming for more e200 parts, and more boards, as hardware becomes available</li>
             </ul>
           </div>
         </div>

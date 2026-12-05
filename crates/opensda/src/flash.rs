@@ -30,12 +30,13 @@ pub struct Region {
 }
 
 impl Region {
-    fn end(&self) -> u64 {
+    pub fn end(&self) -> u64 {
         self.start + self.length
     }
 }
 
-fn parse_number(s: &str) -> Option<u64> {
+/// A number in hex (`0x` prefix) or decimal.
+pub fn parse_number(s: &str) -> Option<u64> {
     let s = s.trim();
     match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         Some(hex) => u64::from_str_radix(hex, 16).ok(),
@@ -197,7 +198,7 @@ pub fn plan<'a>(image: &'a Image, map: Option<&[Region]>) -> std::result::Result
 
 /// One-line progress on stderr: live percentage on a terminal, a summary
 /// line either way.
-struct Progress {
+pub struct Progress {
     label: &'static str,
     total: usize,
     done: usize,
@@ -207,7 +208,7 @@ struct Progress {
 }
 
 impl Progress {
-    fn new(label: &'static str, total: usize, quiet_live: bool) -> Self {
+    pub fn new(label: &'static str, total: usize, quiet_live: bool) -> Self {
         let mut p = Progress {
             label,
             total,
@@ -220,7 +221,7 @@ impl Progress {
         p
     }
 
-    fn add(&mut self, n: usize) {
+    pub fn add(&mut self, n: usize) {
         self.done += n;
         if !self.live {
             return;
@@ -232,7 +233,12 @@ impl Progress {
         }
     }
 
-    fn finish(self) {
+    pub fn finish(self) {
+        self.finish_with("");
+    }
+
+    /// Finish with a note appended to the summary line.
+    pub fn finish_with(self, note: &str) {
         let secs = self.start.elapsed().as_secs_f64();
         let rate = if secs > 0.0 {
             self.total as f64 / 1024.0 / secs
@@ -242,15 +248,39 @@ impl Progress {
         if self.live {
             eprint!("\r");
         }
+        let note = if note.is_empty() {
+            String::new()
+        } else {
+            format!(", {note}")
+        };
         eprintln!(
-            "{:<12} 100%  {} in {secs:.1}s ({rate:.1} KiB/s)",
+            "{:<12} 100%  {} in {secs:.1}s ({rate:.1} KiB/s{note})",
             self.label,
             human(self.total as u64)
         );
     }
 }
 
-fn human(n: u64) -> String {
+/// Send `vFlashDone` and report how long it took. Servers such as P&E's
+/// queue every `vFlashErase`/`vFlashWrite` and do all the erasing and
+/// programming here, so this is usually the slow step.
+pub fn commit(client: &mut Client, label: &str) -> Result<()> {
+    let live = std::io::stderr().is_terminal();
+    if live {
+        eprint!("{label:<12} ...");
+    }
+    let start = Instant::now();
+    let r = client.flash_done();
+    if live {
+        // Keep an error message off the "..." line.
+        eprint!("{}", if r.is_ok() { "\r" } else { "\n" });
+    }
+    r?;
+    eprintln!("{label:<12} done in {:.1}s", start.elapsed().as_secs_f64());
+    Ok(())
+}
+
+pub fn human(n: u64) -> String {
     if n >= 1024 * 1024 {
         format!("{:.2} MiB", n as f64 / (1024.0 * 1024.0))
     } else if n >= 1024 {
@@ -262,40 +292,40 @@ fn human(n: u64) -> String {
 
 pub struct Options {
     pub verify: bool,
-    /// Monitor command that resets the target; `None` leaves it halted.
-    pub reset_cmd: Option<String>,
     pub verbose: bool,
 }
 
-/// Program `image` through `client`, then verify and reset as asked.
-pub fn run(client: &mut Client, image: &Image, opts: &Options) -> Result<()> {
-    let map = match client.memory_map()? {
-        Some(xml) => {
-            let regions =
-                parse_memory_map(&xml).map_err(|e| format!("bad memory map from server: {e}"))?;
-            if opts.verbose {
-                for r in &regions {
-                    eprintln!(
-                        "memory map: {:?} 0x{:08X}..0x{:08X}{}",
-                        r.kind,
-                        r.start,
-                        r.end(),
-                        r.blocksize
-                            .map(|b| format!(" blocksize 0x{b:X}"))
-                            .unwrap_or_default()
-                    );
-                }
-            }
-            Some(regions)
-        }
-        None => {
-            eprintln!(
-                "warning: the server sent no memory map; using plain memory writes \
-                 (the server must program flash on its own)"
-            );
-            None
-        }
+/// The server's memory map, or `None` when it has none.
+pub fn read_memory_map(client: &mut Client, verbose: bool) -> Result<Option<Vec<Region>>> {
+    let Some(xml) = client.memory_map()? else {
+        return Ok(None);
     };
+    let regions = parse_memory_map(&xml).map_err(|e| format!("bad memory map from server: {e}"))?;
+    if verbose {
+        for r in &regions {
+            eprintln!(
+                "memory map: {:?} 0x{:08X}..0x{:08X}{}",
+                r.kind,
+                r.start,
+                r.end(),
+                r.blocksize
+                    .map(|b| format!(" blocksize 0x{b:X}"))
+                    .unwrap_or_default()
+            );
+        }
+    }
+    Ok(Some(regions))
+}
+
+/// Program `image` through `client`, then verify it if asked.
+pub fn run(client: &mut Client, image: &Image, opts: &Options) -> Result<()> {
+    let map = read_memory_map(client, opts.verbose)?;
+    if map.is_none() {
+        eprintln!(
+            "warning: the server sent no memory map; using plain memory writes \
+             (the server must program flash on its own)"
+        );
+    }
 
     let plan = plan(image, map.as_deref())?;
     if plan.unaligned_erase {
@@ -319,56 +349,76 @@ pub fn run(client: &mut Client, image: &Image, opts: &Options) -> Result<()> {
     }
 
     if !plan.flash.is_empty() {
-        let total = plan.erase.iter().map(|&(_, len)| len as usize).sum();
-        let mut p = Progress::new("Erasing", total, opts.verbose);
+        // Erase requests and data go to the server first. Some servers erase
+        // and program as the requests arrive; others (P&E's, and ours) only
+        // queue them and do everything at vFlashDone, erasing the whole
+        // flash module. So the two phases are reported as what is measured:
+        // sending, then the wait for vFlashDone.
+        if opts.verbose {
+            for &(addr, len) in &plan.erase {
+                eprintln!("erase request 0x{addr:08X}..0x{:08X}", addr + len);
+            }
+        }
+        let total = plan.flash.iter().map(|(_, d)| d.len()).sum();
+        let mut p = Progress::new("Sending", total, opts.verbose);
         for &(addr, len) in &plan.erase {
             client.flash_erase(addr, len)?;
-            p.add(len as usize);
         }
-        p.finish();
-
-        let total = plan.flash.iter().map(|(_, d)| d.len()).sum();
-        let mut p = Progress::new("Programming", total, opts.verbose);
         for &(addr, data) in &plan.flash {
             client.flash_write(addr, data, &mut |n| p.add(n))?;
         }
-        client.flash_done()?;
         p.finish();
+        commit(client, "Programming")?;
     }
 
     if opts.verify {
         verify(client, image, opts.verbose)?;
     }
-
-    match &opts.reset_cmd {
-        Some(cmd) => {
-            match client.monitor(cmd)? {
-                Some(out) => {
-                    let out = out.trim();
-                    // Servers report monitor failures as console text.
-                    let lower = out.to_ascii_lowercase();
-                    if lower.starts_with("error") || lower.starts_with("unknown monitor command") {
-                        return Err(format!("monitor {cmd} failed: {out}").into());
-                    }
-                    if !out.is_empty() {
-                        eprintln!("{out}");
-                    }
-                    eprintln!("Reset target (monitor {cmd})");
-                }
-                None => eprintln!(
-                    "warning: the server does not support monitor commands; target not reset"
-                ),
-            }
-            client.detach()?;
-        }
-        None => eprintln!("Target left halted"),
-    }
     Ok(())
 }
 
-fn verify(client: &mut Client, image: &Image, verbose: bool) -> Result<()> {
+/// End the session: reset the target with the monitor command `reset_cmd`
+/// and detach so it runs, or leave it halted when `reset_cmd` is `None`.
+pub fn finish(client: &mut Client, reset_cmd: Option<&str>) -> Result<()> {
+    let Some(cmd) = reset_cmd else {
+        eprintln!("Target left halted");
+        return Ok(());
+    };
+    match client.monitor(cmd)? {
+        Some(out) => {
+            let out = out.trim();
+            if monitor_failed(out) {
+                return Err(format!("monitor {cmd} failed: {out}").into());
+            }
+            if !out.is_empty() {
+                eprintln!("{out}");
+            }
+            eprintln!("Reset target (monitor {cmd})");
+        }
+        None => {
+            eprintln!("warning: the server does not support monitor commands; target not reset")
+        }
+    }
+    client.detach()?;
+    Ok(())
+}
+
+/// Servers report monitor failures as console text, not as error replies:
+/// ours says "Error: …" or "Unknown monitor command: …", P&E's says
+/// "Unrecognized Command: …".
+fn monitor_failed(out: &str) -> bool {
+    let lower = out.to_ascii_lowercase();
+    ["error", "unknown monitor command", "unrecognized command"]
+        .iter()
+        .any(|p| lower.starts_with(p))
+}
+
+/// Compare target memory with `image`: by `qCRC` when the server computes
+/// it, otherwise by reading memory back.
+pub fn verify(client: &mut Client, image: &Image, verbose: bool) -> Result<()> {
     let mut p = Progress::new("Verifying", image.total_bytes(), verbose);
     let mut use_crc = true;
+    let mut read_back = false;
     for seg in &image.segments {
         let addr = seg.addr as u64;
         if use_crc {
@@ -389,6 +439,7 @@ fn verify(client: &mut Client, image: &Image, verbose: bool) -> Result<()> {
                 Err(e) => return Err(e.into()),
             }
         }
+        read_back = true;
         let got = client.read_memory(addr, seg.data.len())?;
         if let Some(i) = got.iter().zip(&seg.data).position(|(a, b)| a != b) {
             return Err(format!(
@@ -401,7 +452,7 @@ fn verify(client: &mut Client, image: &Image, verbose: bool) -> Result<()> {
         }
         p.add(seg.data.len());
     }
-    p.finish();
+    p.finish_with(if read_back { "read back" } else { "qCRC" });
     Ok(())
 }
 
@@ -528,6 +579,15 @@ mod tests {
         assert!(plan(&image(&[(0x2000_0000, 4)]), Some(&map))
             .unwrap_err()
             .contains("outside"));
+    }
+
+    #[test]
+    fn monitor_failure_text() {
+        assert!(monitor_failed("Unrecognized Command: rset")); // P&E
+        assert!(monitor_failed("Unknown monitor command: rset")); // ours
+        assert!(monitor_failed("Error: target not halted"));
+        assert!(!monitor_failed("Command Executed successfully: reset"));
+        assert!(!monitor_failed(""));
     }
 
     #[test]

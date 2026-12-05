@@ -1,0 +1,120 @@
+<?xml version="1.0" ?>
+<!DOCTYPE target SYSTEM "gdb-target.dtd">
+<target>
+	<architecture>powerpc:vle</architecture>
+	<feature name="org.gnu.gdb.power.core">
+		<reg bitsize="32" name="r0"/>
+		<reg bitsize="32" name="r1"/>
+		<reg bitsize="32" name="r2"/>
+		<reg bitsize="32" name="r3"/>
+		<reg bitsize="32" name="r4"/>
+		<reg bitsize="32" name="r5"/>
+		<reg bitsize="32" name="r6"/>
+		<reg bitsize="32" name="r7"/>
+		<reg bitsize="32" name="r8"/>
+		<reg bitsize="32" name="r9"/>
+		<reg bitsize="32" name="r10"/>
+		<reg bitsize="32" name="r11"/>
+		<reg bitsize="32" name="r12"/>
+		<reg bitsize="32" name="r13"/>
+		<reg bitsize="32" name="r14"/>
+		<reg bitsize="32" name="r15"/>
+		<reg bitsize="32" name="r16"/>
+		<reg bitsize="32" name="r17"/>
+		<reg bitsize="32" name="r18"/>
+		<reg bitsize="32" name="r19"/>
+		<reg bitsize="32" name="r20"/>
+		<reg bitsize="32" name="r21"/>
+		<reg bitsize="32" name="r22"/>
+		<reg bitsize="32" name="r23"/>
+		<reg bitsize="32" name="r24"/>
+		<reg bitsize="32" name="r25"/>
+		<reg bitsize="32" name="r26"/>
+		<reg bitsize="32" name="r27"/>
+		<reg bitsize="32" name="r28"/>
+		<reg bitsize="32" name="r29"/>
+		<reg bitsize="32" name="r30"/>
+		<reg bitsize="32" name="r31"/>
+		<reg bitsize="32" name="pc" regnum="64" type="code_ptr"/>
+		<reg bitsize="32" name="msr"/>
+		<reg bitsize="32" name="cr"/>
+		<reg bitsize="32" name="lr" type="code_ptr"/>
+		<reg bitsize="32" name="ctr"/>
+		<reg bitsize="32" name="xer"/>
+	</feature>
+	<feature name="org.gnu.gdb.power.e200sprs">
+		<reg bitsize="32" name="SRR0" regnum="126"/>
+		<reg bitsize="32" name="SRR1" regnum="127"/>
+		<reg bitsize="32" name="PID0" regnum="148"/>
+		<reg bitsize="32" name="CSRR0" regnum="158"/>
+		<reg bitsize="32" name="CSRR1" regnum="159"/>
+		<reg bitsize="32" name="DEAR" regnum="161"/>
+		<reg bitsize="32" name="ESR" regnum="162"/>
+		<reg bitsize="32" name="IVPR" regnum="163"/>
+		<reg bitsize="32" name="USPRG0" regnum="356"/>
+		<reg bitsize="32" name="SPRG0" regnum="372"/>
+		<reg bitsize="32" name="SPRG1" regnum="373"/>
+		<reg bitsize="32" name="SPRG2" regnum="374"/>
+		<reg bitsize="32" name="SPRG3" regnum="375"/>
+		<reg bitsize="32" name="PIR" regnum="386"/>
+		<reg bitsize="32" name="PVR" regnum="387"/>
+		<reg bitsize="32" name="DBSR" regnum="404"/>
+		<reg bitsize="32" name="DBCR0" regnum="408"/>
+		<reg bitsize="32" name="DBCR1" regnum="409"/>
+		<reg bitsize="32" name="DBCR2" regnum="410"/>
+		<reg bitsize="32" name="IAC1" regnum="412"/>
+		<reg bitsize="32" name="IAC2" regnum="413"/>
+		<reg bitsize="32" name="IAC3" regnum="414"/>
+		<reg bitsize="32" name="IAC4" regnum="415"/>
+		<reg bitsize="32" name="DAC1" regnum="416"/>
+		<reg bitsize="32" name="DAC2" regnum="417"/>
+		<reg bitsize="32" name="DVC1" regnum="418"/>
+		<reg bitsize="32" name="DVC2" regnum="419"/>
+		<reg bitsize="32" name="TIR" regnum="546"/>
+		<reg bitsize="32" name="SPEFSCR" regnum="612"/>
+		<reg bitsize="32" name="L1CFG0" regnum="615"/>
+		<reg bitsize="32" name="L1CFG1" regnum="616"/>
+		<reg bitsize="32" name="NPIDR" regnum="617"/>
+		<reg bitsize="32" name="DBCR4" regnum="663"/>
+		<reg bitsize="32" name="DBCR5" regnum="664"/>
+		<reg bitsize="32" name="IAC5" regnum="665"/>
+		<reg bitsize="32" name="IAC6" regnum="666"/>
+		<reg bitsize="32" name="IAC7" regnum="667"/>
+		<reg bitsize="32" name="IAC8" regnum="668"/>
+		<reg bitsize="32" name="MCSRR0" regnum="670"/>
+		<reg bitsize="32" name="MCSRR1" regnum="671"/>
+		<reg bitsize="32" name="MCSR" regnum="672"/>
+		<reg bitsize="32" name="MCAR" regnum="673"/>
+		<reg bitsize="32" name="DSRR0" regnum="674"/>
+		<reg bitsize="32" name="DSRR1" regnum="675"/>
+		<reg bitsize="32" name="DDAM" regnum="676"/>
+		<reg bitsize="32" name="DAC3" regnum="692"/>
+		<reg bitsize="32" name="DAC4" regnum="693"/>
+		<reg bitsize="32" name="DBCR7" regnum="696"/>
+		<reg bitsize="32" name="DBCR8" regnum="697"/>
+		<reg bitsize="32" name="DDEAR" regnum="700"/>
+		<reg bitsize="32" name="DVC1U" regnum="701"/>
+		<reg bitsize="32" name="DVC2U" regnum="702"/>
+		<reg bitsize="32" name="DBCR6" regnum="703"/>
+		<reg bitsize="32" name="MAS0" regnum="724"/>
+		<reg bitsize="32" name="MAS1" regnum="725"/>
+		<reg bitsize="32" name="MAS2" regnum="726"/>
+		<reg bitsize="32" name="MAS3" regnum="727"/>
+		<reg bitsize="32" name="EDBRAC0" regnum="738"/>
+		<reg bitsize="32" name="MPU0CFG" regnum="792"/>
+		<reg bitsize="32" name="DMEMCFG0" regnum="794"/>
+		<reg bitsize="32" name="IMEMCFG0" regnum="795"/>
+		<reg bitsize="32" name="L1FINV1" regnum="1059"/>
+		<reg bitsize="32" name="DEVENT" regnum="1075"/>
+		<reg bitsize="32" name="SIR" regnum="1092"/>
+		<reg bitsize="32" name="HID0" regnum="1108"/>
+		<reg bitsize="32" name="HID1" regnum="1109"/>
+		<reg bitsize="32" name="L1CSR0" regnum="1110"/>
+		<reg bitsize="32" name="L1CSR1" regnum="1111"/>
+		<reg bitsize="32" name="BUCSR" regnum="1113"/>
+		<reg bitsize="32" name="MPU0CSR0" regnum="1114"/>
+		<reg bitsize="32" name="MMUCFG" regnum="1115"/>
+		<reg bitsize="32" name="L1FINV0" regnum="1116"/>
+		<reg bitsize="32" name="SVR" regnum="1123"/>
+	</feature>
+</target>
