@@ -158,7 +158,11 @@ echoes the reply buffer. Target control: `0F 65 xx` drives the control lines
   DAC1..DAC2 (one watchpoint, as an address range with DBCR2 = `0x00800000`),
   clears EDBSR0, sets OCR `0x1806`, writes CPUSCR with GO|EX, then OCR `0x1802`.
   CTL is written as `2`. After a data watchpoint (CTL[PCOFST] ≠ 0) the PC is
-  backed up by PCOFST words and IR is a nop, keeping PCOFST.
+  backed up by PCOFST words and IR is a nop, keeping PCOFST. A step from that
+  state takes two GOs: the first only runs the nop, the second runs the
+  instruction at the PC, so the PC advances as it does with P&E's server.
+- A watchpoint stop after `c` prints `Preset data breakpoint encountered.` and
+  a line holding one space on the console.
 - `meminit.l` stores all 32 GPRs with `e_stmw r0,0(r31)`, 128 bytes at a time.
 
 ### Flash programming (`vFlashErase` / `vFlashWrite` / `vFlashDone`)
