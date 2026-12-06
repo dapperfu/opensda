@@ -128,7 +128,7 @@ footer .bar{height:4px;background:linear-gradient(90deg,var(--black) 0 50%,var(-
       <span class="chip">Target: DEVKIT-MPC5744P (e200 Power Architecture, 160 MHz)</span>
       <span class="chip">RTOS: FreeRTOS kernel V11 with the POSIX port</span>
       <span class="chip">Example: LED_Blink_XCP_MPC5744P</span>
-      <span class="chip">Host: Linux, gcc, Python 3</span>
+      <span class="chip">Host: Linux, clang, Python 3</span>
       <span class="chip">Lab report: Section 8</span>
     </div>
   </div>
@@ -167,7 +167,7 @@ footer .bar{height:4px;background:linear-gradient(90deg,var(--black) 0 50%,var(-
     <li>Report what was proven, what was measured, and what is still uncertain.</li>
   </ol>
   <div class="note"><b class="lbl">Prerequisites</b>
-    C, the FreeRTOS concepts of tasks, priorities, delays and ticks, basic GNU Make, a little GDB, and Python 3. Equipment: a Linux host with gcc and pthreads; a DEVKIT-MPC5744P with its USB cable; an oscilloscope or logic analyser with at least two channels and a time base finer than 1 ms.
+    C, the FreeRTOS concepts of tasks, priorities, delays and ticks, basic GNU Make, a little lldb, and Python 3. Equipment: a Linux host with clang and pthreads; a DEVKIT-MPC5744P with its USB cable; an oscilloscope or logic analyser with at least two channels and a time base finer than 1 ms.
   </div>
   <div class="goal"><b class="lbl">The one question this lab answers</b>
     Does the blink task switch each LED at exactly the time its rate parameter says, and can we prove that with a simulation on a non-real-time host, or only on the target?
@@ -483,10 +483,10 @@ int main(void)
 }</code></pre></div>
 
   <h3>Build</h3>
-  <p>The line of commands below compiles and links the harness. It needs only gcc and the pthread library.</p>
+  <p>The line of commands below compiles and links the harness. It needs only clang (LLVM) and the pthread library. No GNU toolchain is used.</p>
 <div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>cd me568-lab/sil
 export FR=/projects/FreeRTOS/FreeRTOS/Source
-gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
+clang -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
     -I. -I$FR/include -I$FR/portable/ThirdParty/GCC/Posix -I$FR/portable/ThirdParty/GCC/Posix/utils \
     led_blink_sil.c $FR/tasks.c $FR/queue.c $FR/list.c \
     $FR/portable/MemMang/heap_3.c \
@@ -494,7 +494,7 @@ gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
     -lpthread -o led_sil</code></pre></div>
 
   <div class="task"><header><span class="id">2.1</span>Build with zero warnings.</header>
-    <label><input type="checkbox">The build completes and prints no warnings. Record the gcc version.</label>
+    <label><input type="checkbox">The build completes and prints no warnings. Record the clang version (<code>clang --version</code>).</label>
   </div>
   <div class="task"><header><span class="id">2.2</span>Justify the allocator.</header>
     <label><input type="checkbox">Read the memory allocation options of the FreeRTOS kernel (the <code>heap_N.c</code> files). In our tests, <code>heap_4</code> with a 64 KiB heap hung at start-up, and <code>heap_3</code> (which uses <code>malloc</code>) ran. Explain in one paragraph why the allocator matters for this port, and why the choice does not change the blink logic.</label>
@@ -502,7 +502,7 @@ gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
   <div class="task"><header><span class="id">2.3</span>Explain the pins.</header>
     <label><input type="checkbox">In <code>sil_io_leds()</code>, explain why the edge log stores the tick number as well as the wall time, and which of the two is used to check the logic.</label>
   </div>
-  <p class="ans">Deliverable: the build command, the gcc version, and one sentence for each of 2.1 to 2.3.</p>
+  <p class="ans">Deliverable: the build command, the clang version, and one sentence for each of 2.1 to 2.3.</p>
 </section>
 
 <!-- ============================================================ -->
@@ -632,27 +632,27 @@ if __name__ == "__main__":
 python3 analyze_timing.py run.csv</code></pre></div>
 
   <h3>Reference output</h3>
-  <p>This is the output of one run on the author's Linux host. Your wall-clock numbers will differ. The tick-domain numbers must match.</p>
-<div class="codewrap"><div class="codehead"><span>text</span><button type="button">Copy</button></div><pre><code>Effective tick length on this host: 1.1026 ms (nominal 1.0000 ms)
-Run length: 11015.9 ms wall clock for 9991 ticks
+  <p>This is the output of one run on the author's Linux host, built with clang 18. Your wall-clock numbers will differ. The tick-domain numbers must match.</p>
+<div class="codewrap"><div class="codehead"><span>text</span><button type="button">Copy</button></div><pre><code>Effective tick length on this host: 1.0964 ms (nominal 1.0000 ms)
+Run length: 10964.3 ms wall clock for 10000 ticks
 
 LED        rate      n    tick mean  tick max|e|   wall mean ms   cal. max|e| ms
-red         100     49       100.00            0         110.42           2.09
-red         250     19       250.00            0         275.55           4.08
-green       500     18       500.00            0         551.57           5.80
-blue       1000      8      1000.00            0        1102.49           4.88
+red         100     49       100.00            0         109.63           4.90
+red         250     19       250.00            0         274.01           2.65
+green       500     18       500.00            0         548.01           4.03
+blue       1000      8      1000.00            0        1095.82           5.26
 
 Probe duty cycle (fraction of samples with the LED on, 1 s to end):
-  red    0.500
-  green  0.500
-  blue   0.556</code></pre></div>
+  red    0.499
+  green  0.499
+  blue   0.555</code></pre></div>
 
   <h3>Criteria</h3>
   <table>
     <tr><th>ID</th><th>Criterion</th><th>Basis</th><th>Reference result</th></tr>
     <tr><td><span class="crit">C1</span></td><td>In the tick domain, the maximum |e| is 0 ticks for every LED and every rate.</td><td>The logic is exact by construction, so any error is a bug.</td><td class="ok">Pass (0 for all rows)</td></tr>
-    <tr><td><span class="crit">C2</span></td><td>The effective tick length is within 1 % of 1.0000 ms.</td><td>Tests the host as a timebase.</td><td class="bad">Fail (1.1026 ms, 10.3 % slow)</td></tr>
-    <tr><td><span class="crit">C3</span></td><td>After calibration by the measured tick, the maximum |e| is at most 10 ms for every LED.</td><td>Tests that the scheduling jitter is bounded.</td><td class="ok">Pass (max 5.80 ms)</td></tr>
+    <tr><td><span class="crit">C2</span></td><td>The effective tick length is within 1 % of 1.0000 ms.</td><td>Tests the host as a timebase.</td><td class="bad">Fail (1.0955 to 1.1077 ms over four runs, about 10 % slow)</td></tr>
+    <tr><td><span class="crit">C3</span></td><td>After calibration by the measured tick, the maximum |e| is at most 10 ms for every LED.</td><td>Tests that the scheduling jitter is bounded.</td><td>Mixed: calibrated max 9.33 ms in the reference run, but 97.75 ms in one of four runs (a scheduling stall)</td></tr>
   </table>
 
   <div class="task"><header><span class="id">4.1</span>Record your tick length.</header>
@@ -712,39 +712,42 @@ Probe duty cycle (fraction of samples with the LED on, 1 s to end):
 <div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>make -C DEVKIT-MPC5744P-Examples/…/LED_Blink_XCP_MPC5744P hex
 ls -l DEVKIT-MPC5744P-Examples/…/*.hex</code></pre></div>
   <div class="task"><header><span class="id">6.1</span>Build and inspect.</header>
-    <label><input type="checkbox">Confirm the <code>.hex</code> file exists. Record its name and size. Record the ELF file that the same build produced, since you will need it for GDB.</label>
+    <label><input type="checkbox">Confirm the <code>.hex</code> file exists. Record its name and size. Record the ELF file that the same build produced, since you will need it for lldb.</label>
   </div>
 
   <h3>6.2 Flash and verify</h3>
-  <p>The opensda client starts its own GDB server, programs the image, verifies it, resets the target, and leaves the program running.</p>
-<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>/projects/opensda/target/release/opensda flash --verify DEVKIT-MPC5744P-Examples/…/*.hex</code></pre></div>
+  <p>The <code>opensda</code> client of this repository (build it with <code>cargo build --release</code> and put <code>target/release</code> on your <code>PATH</code>) starts <code>opensda-server</code> if none is running, programs the image, verifies it, resets the target and leaves the program running. It needs no GNU debugger. Do not use <code>osf</code> (opensda_flasher) for this lab, because it drives <code>powerpc-eabivle-gdb</code>.</p>
+<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>opensda flash --verify DEVKIT-MPC5744P-Examples/…/*.hex</code></pre></div>
   <div class="task"><header><span class="id">6.2</span>Flash the board.</header>
     <label><input type="checkbox">The flash command completes without an error and the target is reset. If it fails, read the message: a missing device is a USB permission problem, and a busy probe means another server is running.</label>
   </div>
 
-  <h3>6.3 Debug with GDB</h3>
-  <p>To inspect the running program, start the server yourself and attach GDB to it. The server keeps the probe, so stop any other server first.</p>
+  <h3>6.3 Debug with lldb</h3>
+  <p>lldb is the LLVM debugger. It attaches to <code>opensda-server</code> through the GDB remote protocol, which the server speaks, so no GNU debugger is involved. The server keeps the probe, so stop any other server first.</p>
 <div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>opensda-server -device=MPC5744P -startserver -singlesession \
     -serverport=7224 -interface=OPENSDA -speed=5000 -port=USB1</code></pre></div>
-<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>powerpc-eabivle-gdb DEVKIT-MPC5744P-Examples/…/LED_Blink_XCP_MPC5744P.elf -ex "target remote :7224"</code></pre></div>
-<div class="codewrap"><div class="codehead"><span>text</span><button type="button">Copy</button></div><pre><code>(gdb) monitor reset
-(gdb) break main
-(gdb) continue
-(gdb) print red_rate
-(gdb) print/d green_rate
-(gdb) print blue_enabled
-(gdb) print red_led
-(gdb) x/1bx &amp;red_led
-(gdb) set var red_rate = 100
-(gdb) continue
-(gdb) print red_led
-(gdb) detach</code></pre></div>
+<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>lldb DEVKIT-MPC5744P-Examples/…/LED_Blink_XCP_MPC5744P.elf</code></pre></div>
+<div class="codewrap"><div class="codehead"><span>text</span><button type="button">Copy</button></div><pre><code>(lldb) gdb-remote 7224
+(lldb) process plugin packet monitor reset
+(lldb) breakpoint set --name main
+(lldb) process continue
+(lldb) target variable red_rate green_rate blue_rate
+(lldb) target variable red_enabled green_enabled blue_enabled
+(lldb) target variable red_led
+(lldb) memory read --format x --size 1 --count 1 &amp;red_led
+(lldb) expression red_rate = 100
+(lldb) process continue
+(lldb) target variable red_led
+(lldb) process detach</code></pre></div>
+  <div class="warn"><b class="lbl">Not yet run on the board</b>
+    These lldb commands follow lldb's GDB-remote support. They were not run against the MPC5744P while this page was written, because lldb is not installed on the machine used to check it. Before you rely on them, run <code>lldb --version</code>, and check that <code>target variable red_rate</code> prints 250 after <code>gdb-remote 7224</code>. If your lldb cannot read the PowerPC ELF file, build lldb for PowerPC from the same LLVM tree as your clang.
+  </div>
 
-  <div class="task"><header><span class="id">6.3</span>Read the parameters in GDB.</header>
+  <div class="task"><header><span class="id">6.3</span>Read the parameters in lldb.</header>
     <label><input type="checkbox">Read <code>red_rate</code>, <code>green_rate</code> and <code>blue_rate</code> and the three <code>_enabled</code> flags. The values must be 250, 500, 1000, and true. Record the transcript.</label>
   </div>
   <div class="task"><header><span class="id">6.4</span>Change a rate live.</header>
-    <label><input type="checkbox">Use <code>set var red_rate = 100</code>, then confirm the change in the next measurement of Part 6.5. Explain why a volatile RAM parameter can be changed this way while the program runs.</label>
+    <label><input type="checkbox">Use <code>expression red_rate = 100</code>, then confirm the change in the next measurement of Part 6.5. Explain why a volatile RAM parameter can be changed this way while the program runs.</label>
   </div>
 
   <h3>6.5 Measure with the scope</h3>
@@ -787,7 +790,7 @@ ls -l DEVKIT-MPC5744P-Examples/…/*.hex</code></pre></div>
   <h2><span class="num">8</span>Lab report</h2>
   <p class="sub">Submit one document with the sections below in this order. Copy the template into your own file. Each section is marked with the parts it draws on.</p>
 
-  <div class="field"><b>1 &middot; Title, names and date</b>Lab title, team members, date, instructor, the host (output of <code>uname -a</code>), gcc version, and the board serial number or revision.</div>
+  <div class="field"><b>1 &middot; Title, names and date</b>Lab title, team members, date, instructor, the host (output of <code>uname -a</code>), clang version, and the board serial number or revision.</div>
   <div class="field"><b>2 &middot; Objective and hypotheses (Background, Parts 1 and 4)</b>H0: the blink logic switches each LED at its rate in ticks. H1: the red half-period on the board is 250 ms within 1 %. State what would falsify each.</div>
   <div class="field"><b>3 &middot; Derivation (Part 1)</b>Your answers to 1.1 to 1.5, with the formulas.</div>
   <div class="field"><b>4 &middot; Method (Parts 2 to 6)</b>The build and run commands you used, every change you made to the code, and the diff of your T4 and T5 changes.</div>
@@ -800,7 +803,7 @@ ls -l DEVKIT-MPC5744P-Examples/…/*.hex</code></pre></div>
     <tr><td>Board, green (scope)</td><td>500</td><td></td><td></td><td></td><td></td><td></td></tr>
     <tr><td>Board, blue (scope)</td><td>1000</td><td></td><td></td><td></td><td></td><td></td></tr>
   </table>
-  <div class="field"><b>5 &middot; Results (Parts 4 and 6)</b>The tables above, the SIL analysis output, the GDB transcript from 6.3, the scope screenshot from 6.5, and the three tick lengths from 4.1.</div>
+  <div class="field"><b>5 &middot; Results (Parts 4 and 6)</b>The tables above, the SIL analysis output, the lldb transcript from 6.3, the scope screenshot from 6.5, and the three tick lengths from 4.1.</div>
   <div class="field"><b>6 &middot; Analysis (Part 7)</b>The uncertainty budget from 7.2, the explanation of C2 from 4.3, and the answer to 7.3.</div>
   <table class="fill">
     <tr><th>Test</th><th>Verdict (pass / fail)</th><th>Deciding evidence</th></tr>
@@ -809,7 +812,7 @@ ls -l DEVKIT-MPC5744P-Examples/…/*.hex</code></pre></div>
     <tr><td>H1 (board)</td><td></td><td></td></tr>
   </table>
   <div class="field"><b>7 &middot; Conclusions</b>Three numbered statements. Each must be labelled with the evidence that proves it: "proven in ticks by &hellip;", "measured on the board by &hellip;", or "not established, because &hellip;".</div>
-  <div class="field"><b>8 &middot; Appendices</b>The full <code>run.csv</code> for your best run, your code changes, and the transcript of the GDB session.</div>
+  <div class="field"><b>8 &middot; Appendices</b>The full <code>run.csv</code> for your best run, your code changes, and the transcript of the lldb session.</div>
   <div class="note"><b class="lbl">Grading</b>
     Reproducibility of your numbers from the commands you give (30 %). Correct derivation and sampling argument (25 %). Honest verdicts, including the ones that fail (25 %). Clarity and format of the report (20 %).
   </div>
@@ -822,19 +825,19 @@ ls -l DEVKIT-MPC5744P-Examples/…/*.hex</code></pre></div>
 
   <h3>SIL debugging</h3>
 <div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>cd me568-lab/sil
-gdb -q --args ./led_sil</code></pre></div>
-<div class="codewrap"><div class="codehead"><span>text</span><button type="button">Copy</button></div><pre><code>(gdb) break sil_io_leds
-(gdb) run &gt; run.csv
-(gdb) print color
-(gdb) print/d red_rate
-(gdb) continue
-(gdb) bt</code></pre></div>
+lldb -- ./led_sil</code></pre></div>
+<div class="codewrap"><div class="codehead"><span>text</span><button type="button">Copy</button></div><pre><code>(lldb) breakpoint set --name sil_io_leds
+(lldb) process launch --stdout run.csv
+(lldb) frame variable color tick
+(lldb) target variable red_rate
+(lldb) thread continue
+(lldb) thread backtrace</code></pre></div>
 <div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>strace -f -c ./led_sil &gt; /dev/null</code></pre></div>
 
   <h3>Board debugging, summary</h3>
 <div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>make -C DEVKIT-MPC5744P-Examples/…/LED_Blink_XCP_MPC5744P hex
-/projects/opensda/target/release/opensda flash --verify DEVKIT-MPC5744P-Examples/…/*.hex
-/projects/opensda/target/release/opensda verify DEVKIT-MPC5744P-Examples/…/*.hex</code></pre></div>
+opensda flash --verify DEVKIT-MPC5744P-Examples/…/*.hex
+opensda verify DEVKIT-MPC5744P-Examples/…/*.hex</code></pre></div>
 
   <h3>Troubleshooting</h3>
   <table>
@@ -842,10 +845,10 @@ gdb -q --args ./led_sil</code></pre></div>
     <tr><td>The SIL prints nothing and uses 100 % CPU. <code>strace</code> shows no system calls after <code>sched</code>.</td><td>A failed heap allocation at scheduler start. Use <code>heap_3</code> as in the build line. If you change the heap, check the start-up with a one-task test first.</td></tr>
     <tr><td>The SIL run takes about 11 s instead of 10 s.</td><td>Expected. The host tick is slower than 1 ms, so 10 000 ticks take longer. Use the tick count in the log, not the wall clock, for C1.</td></tr>
     <tr><td><code>analyze_timing.py</code> raises a <code>KeyError</code>.</td><td>The CSV column names changed. The header must be <code>t_ms,tick,signal,value</code>.</td></tr>
-    <tr><td>The board LEDs never change.</td><td>The program is not running. Check the flash, then <code>monitor reset</code> in GDB and <code>print red_enabled</code>.</td></tr>
-    <tr><td>GDB shows wrong variable values.</td><td>The ELF does not match the flashed HEX. Rebuild both with one <code>make</code>, flash again, and reconnect.</td></tr>
+    <tr><td>The board LEDs never change.</td><td>The program is not running. Check the flash, then <code>process plugin packet monitor reset</code> in lldb and <code>target variable red_enabled</code>.</td></tr>
+    <tr><td>lldb shows wrong variable values.</td><td>The ELF does not match the flashed HEX. Rebuild both with one <code>make</code>, flash again, and reconnect.</td></tr>
     <tr><td>The flash client reports no device.</td><td>The USB probe is not accessible to your user. The udev rule of the opensda package is the fix; see the repository README.</td></tr>
-    <tr><td>GDB cannot connect to <code>:7224</code>.</td><td>The server did not start, or another server holds the probe. Stop the other process and start the server again.</td></tr>
+    <tr><td>lldb cannot connect to <code>:7224</code>.</td><td>The server did not start, or another server holds the probe. Stop the other process and start the server again.</td></tr>
   </table>
 </section>
 
@@ -855,7 +858,7 @@ gdb -q --args ./led_sil</code></pre></div>
 <footer>
   <div class="bar"></div>
   <p>Colours follow Purdue University brand guidance: Boilermaker Gold #CFB991 and Purdue Black #000000, with Aged Gold #8E6F3E and Dust #EBD99F as supporting tints. Sources: <a href="https://www.purdue.edu/brand-studio/brand/visual-identity/">Purdue Brand Studio, visual identity</a>; <a href="https://polytechnic.purdue.edu/brand-guide/download-logos-templates-and-other-resources/colors">Purdue Polytechnic brand guide, colours</a>. The Purdue wordmark and logo are not reproduced here.</p>
-  <p>Software: FreeRTOS kernel (MIT licence), the POSIX port. Example: DEVKIT-MPC5744P-Examples, LED_Blink_XCP_MPC5744P. Host tests in this lab were run with gcc on Linux and the POSIX port of the FreeRTOS kernel.</p>
+  <p>Software: FreeRTOS kernel (MIT licence), the POSIX port. Example: DEVKIT-MPC5744P-Examples, LED_Blink_XCP_MPC5744P. Host tests in this lab were run with clang on Linux and the POSIX port of the FreeRTOS kernel.</p>
 </footer>
 
 <script>
