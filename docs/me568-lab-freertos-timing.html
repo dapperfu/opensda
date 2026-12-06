@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ME 568 Lab: Proving FreeRTOS Task Timing (SIL on Linux, then DEVKIT-MPC5744P)</title>
+<style>
+:root{
+  --black:#000000;          /* Purdue Black */
+  --gold:#CFB991;           /* Boilermaker Gold */
+  --aged:#8E6F3E;           /* Aged Gold (text on white) */
+  --dust:#EBD99F;           /* Dust (tints) */
+  --steel:#555960;          /* Steel (secondary text) */
+  --ink:#1B1B1B;
+  --paper:#FBF9F4;
+  --line:#E7E0CE;
+  --card:#FFFFFF;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--paper);color:var(--ink);
+  font-family:"Source Sans 3","Source Sans Pro","Segoe UI",system-ui,-apple-system,Helvetica,Arial,sans-serif;
+  font-size:16.5px;line-height:1.62}
+a{color:var(--aged)}
+code,pre,.mono{font-family:ui-monospace,"JetBrains Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace}
+code{background:#F2ECDD;padding:.08em .35em;border-radius:5px;font-size:.92em}
+
+/* ---------- header ---------- */
+.hero{background:var(--black);color:#fff;border-bottom:6px solid var(--gold);position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;right:-120px;top:-120px;width:420px;height:420px;border-radius:50%;
+  background:radial-gradient(circle,rgba(207,185,145,.28),rgba(207,185,145,0) 65%)}
+.hero-in{max-width:1180px;margin:0 auto;padding:42px 28px 36px;position:relative;z-index:1}
+.kicker{display:flex;gap:10px;align-items:center;text-transform:uppercase;letter-spacing:.14em;font-size:12.5px;color:var(--gold);font-weight:700}
+.kicker .dot{width:9px;height:9px;background:var(--gold);border-radius:2px;display:inline-block}
+.hero h1{font-size:40px;line-height:1.14;margin:12px 0 10px;font-weight:800;letter-spacing:-.01em;max-width:860px}
+.hero p.lead{font-size:18.5px;color:#E9E2D0;max-width:820px;margin:0 0 20px}
+.chips{display:flex;flex-wrap:wrap;gap:9px}
+.chip{border:1.5px solid var(--gold);color:var(--gold);border-radius:999px;padding:5px 13px;font-size:13.5px;font-weight:600}
+
+/* ---------- layout ---------- */
+.wrap{max-width:1180px;margin:0 auto;padding:30px 28px 60px;display:grid;grid-template-columns:230px minmax(0,1fr);gap:34px}
+nav.toc{position:sticky;top:20px;align-self:start;font-size:14.5px}
+nav.toc h4{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:var(--aged)}
+nav.toc ol{list-style:none;margin:0;padding:0;border-left:2px solid var(--line)}
+nav.toc li a{display:block;padding:5px 0 5px 14px;color:var(--steel);text-decoration:none;margin-left:-2px;border-left:2px solid transparent}
+nav.toc li a:hover{color:var(--black);border-left-color:var(--gold)}
+main{min-width:0}
+@media (max-width:980px){.wrap{grid-template-columns:1fr}nav.toc{position:static}}
+
+/* ---------- sections ---------- */
+section.sec{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:28px 30px;margin:0 0 26px;
+  box-shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px -16px rgba(0,0,0,.18)}
+section.sec h2{margin:0 0 6px;font-size:26px;line-height:1.2;display:flex;gap:14px;align-items:center}
+.num{flex:0 0 auto;width:40px;height:40px;border-radius:11px;background:var(--black);color:var(--gold);
+  display:inline-flex;align-items:center;justify-content:center;font-size:17px;font-weight:800}
+.sub{color:var(--steel);margin:0 0 18px;font-size:16px}
+h3{font-size:19px;margin:26px 0 8px;color:var(--black)}
+h3 .tag{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--aged);margin-left:8px;font-weight:700}
+p{margin:0 0 12px}
+ul,ol{margin:0 0 14px 1.2em;padding:0}
+li{margin:4px 0}
+.eq{background:#FAF7EE;border:1px solid var(--line);border-radius:12px;padding:12px 18px;margin:12px 0 16px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px;overflow-x:auto}
+
+/* ---------- callouts ---------- */
+.note,.warn,.goal{border-radius:12px;padding:14px 18px;margin:16px 0}
+.note{background:#FBF5E6;border:1px solid var(--dust)}
+.note b.lbl,.goal b.lbl{color:var(--aged);text-transform:uppercase;font-size:12.5px;letter-spacing:.1em;display:block;margin-bottom:4px}
+.warn{background:var(--black);color:#F5EFE0}
+.warn b.lbl{color:var(--gold);text-transform:uppercase;font-size:12.5px;letter-spacing:.1em;display:block;margin-bottom:4px}
+.warn code{background:#1E1E1E;color:var(--gold)}
+.goal{background:#fff;border:1.5px solid var(--black)}
+
+/* ---------- tasks ---------- */
+.task{border:1px solid var(--line);border-left:6px solid var(--gold);border-radius:12px;padding:14px 18px 10px;margin:14px 0;background:#fff}
+.task header{display:flex;gap:10px;align-items:flex-start;font-weight:700;margin-bottom:6px}
+.task header .id{font-family:ui-monospace,Menlo,Consolas,monospace;background:var(--black);color:var(--gold);border-radius:7px;padding:2px 8px;font-size:13px;white-space:nowrap;margin-top:2px}
+.task label{display:block;cursor:pointer;margin:6px 0}
+.task input[type=checkbox]{accent-color:var(--aged);margin-right:8px;transform:scale(1.1)}
+.task .ans{font-size:14.5px;color:var(--steel);margin:6px 0 0}
+.crit{display:inline-block;border:1.5px solid var(--aged);color:var(--aged);border-radius:8px;padding:2px 9px;font-size:13.5px;font-weight:700;margin:2px 0}
+
+/* ---------- tables ---------- */
+table{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:12px 0 18px;font-size:15px}
+th{background:var(--black);color:var(--gold);text-align:left;font-weight:700;padding:9px 12px;font-size:13.5px;letter-spacing:.03em}
+td{padding:8px 12px;border-top:1px solid var(--line);vertical-align:top}
+tr:nth-child(even) td{background:#FBF9F3}
+td.fill{min-width:90px;height:34px;color:#B7AC93}
+table.fill td{background:#fff}
+.ok{color:#2F6B2F;font-weight:700}
+.bad{color:#9B2F1E;font-weight:700}
+
+/* ---------- code ---------- */
+.codewrap{border-radius:12px;overflow:hidden;margin:14px 0 18px;border:1px solid #1E1E1E;background:#0D0D0D}
+.codehead{display:flex;justify-content:space-between;align-items:center;background:#1A1A1A;padding:6px 10px 6px 14px;border-bottom:1px solid #2A2A2A}
+.codehead span{color:var(--gold);font-size:12.5px;letter-spacing:.08em;text-transform:uppercase;font-weight:700}
+.codehead button{background:var(--gold);color:#000;border:0;border-radius:7px;padding:4px 11px;font-weight:700;font-size:12.5px;cursor:pointer}
+.codehead button:hover{background:#E3D3AE}
+.codewrap pre{margin:0;padding:14px 16px;overflow-x:auto;color:#F3EDDC;font-size:13.8px;line-height:1.5}
+
+/* ---------- calculator ---------- */
+.calc{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin:12px 0}
+.calc label{display:flex;flex-direction:column;gap:5px;font-size:14px;color:var(--steel);font-weight:600}
+.calc input{font:inherit;font-size:16px;padding:8px 10px;border:1.5px solid var(--gold);border-radius:9px;background:#fff;color:var(--ink)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:6px}
+.stat{background:var(--black);color:#fff;border-radius:12px;padding:12px 14px}
+.stat small{display:block;color:var(--gold);text-transform:uppercase;letter-spacing:.1em;font-size:11.5px;font-weight:700}
+.stat b{font-size:22px;font-weight:800}
+.verdict{margin-top:10px;font-weight:700}
+
+/* ---------- report template ---------- */
+.field{border:1.5px dashed var(--gold);border-radius:12px;padding:12px 16px;margin:12px 0;background:#FFFEFA;min-height:60px;color:var(--steel);font-size:15px}
+.field b{color:var(--aged);font-size:13px;letter-spacing:.08em;text-transform:uppercase;display:block;margin-bottom:4px}
+
+footer{max-width:1180px;margin:0 auto;padding:6px 28px 40px;color:var(--steel);font-size:14px}
+footer .bar{height:4px;background:linear-gradient(90deg,var(--black) 0 50%,var(--gold) 50% 100%);border-radius:4px;margin-bottom:14px}
+@media print{nav.toc,.codehead button{display:none}.hero{-webkit-print-color-adjust:exact;print-color-adjust:exact}section.sec{box-shadow:none}}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-in">
+    <div class="kicker"><span class="dot"></span> Purdue University &middot; Mechanical Engineering &middot; ME 568 Laboratory</div>
+    <h1>Proving FreeRTOS Task Timing: a Linux Software-in-the-Loop Model, Confirmed on the DEVKIT-MPC5744P</h1>
+    <p class="lead">You will take the RGB LED blink of the MPC5744P example, which runs three FreeRTOS tasks at rates set by parameters, and show what its timing is. First you prove the logic on a Linux host, probing the virtual LEDs. Then you flash the same program to the board and confirm each claim with a physical measurement.</p>
+    <div class="chips">
+      <span class="chip">Target: DEVKIT-MPC5744P (e200 Power Architecture, 160 MHz)</span>
+      <span class="chip">RTOS: FreeRTOS kernel V11 with the POSIX port</span>
+      <span class="chip">Example: LED_Blink_XCP_MPC5744P</span>
+      <span class="chip">Host: Linux, gcc, Python 3</span>
+      <span class="chip">Lab report: Section 8</span>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc">
+  <h4>Contents</h4>
+  <ol>
+    <li><a href="#objectives">Objectives</a></li>
+    <li><a href="#background">Background</a></li>
+    <li><a href="#part1">1 &middot; The algorithm on paper</a></li>
+    <li><a href="#part2">2 &middot; Build the Linux SIL</a></li>
+    <li><a href="#part3">3 &middot; Probe the virtual LEDs</a></li>
+    <li><a href="#part4">4 &middot; Prove the timing</a></li>
+    <li><a href="#part5">5 &middot; SIL test cases</a></li>
+    <li><a href="#part6">6 &middot; Flash and debug the board</a></li>
+    <li><a href="#part7">7 &middot; Compare SIL and hardware</a></li>
+    <li><a href="#report">8 &middot; Lab report</a></li>
+    <li><a href="#appendix">Appendix: commands and troubleshooting</a></li>
+  </ol>
+</nav>
+
+<main>
+
+<!-- ============================================================ -->
+<section class="sec" id="objectives">
+  <h2><span class="num">0</span>Objectives</h2>
+  <p class="sub">What you will be able to do at the end of the session.</p>
+  <ol>
+    <li>Derive the expected switching times of a rate-driven, tick-based task directly from its source code.</li>
+    <li>Build a FreeRTOS application for Linux with the POSIX port, and instrument it with virtual pins and a sampling probe.</li>
+    <li>Separate <i>logical</i> timing (counted in kernel ticks) from <i>wall-clock</i> timing (measured by a host clock), and quantify the gap between them.</li>
+    <li>Verify on/off state by probing, and reason about the sampling rate a probe needs.</li>
+    <li>Flash, verify and debug the same image on the board, and confirm the simulation's conclusions with a physical measurement.</li>
+    <li>Report what was proven, what was measured, and what is still uncertain.</li>
+  </ol>
+  <div class="note"><b class="lbl">Prerequisites</b>
+    C, the FreeRTOS concepts of tasks, priorities, delays and ticks, basic GNU Make, a little GDB, and Python 3. Equipment: a Linux host with gcc and pthreads; a DEVKIT-MPC5744P with its USB cable; an oscilloscope or logic analyser with at least two channels and a time base finer than 1 ms.
+  </div>
+  <div class="goal"><b class="lbl">The one question this lab answers</b>
+    Does the blink task switch each LED at exactly the time its rate parameter says, and can we prove that with a simulation on a non-real-time host, or only on the target?
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section class="sec" id="background">
+  <h2><span class="num">B</span>Background</h2>
+  <p class="sub">Read this before Part 1. Every number later in the lab comes from these definitions.</p>
+
+  <h3>Ticks and the time base</h3>
+  <p>FreeRTOS counts time in <i>ticks</i>. The kernel increments <code>xTickCount</code> at <code>configTICK_RATE_HZ</code>, which is 1000 in this project, so one tick is nominally <b>T<sub>tick</sub> = 1 ms</b>. On the board the tick comes from PIT_0 channel 0, a hardware timer with a crystal-derived clock. On the host, the POSIX port drives the tick from a thread that signals the running task with <code>usleep()</code>. Nothing in that path guarantees a 1 ms period, and you will measure how far off it is.</p>
+
+  <h3>What a rate means</h3>
+  <p>The blink task (<code>blink_task</code> in <code>src/main.c</code>) toggles an LED each time the time since its last change reaches its rate <i>r</i>, in ticks. The LED is therefore on for <i>r</i> ticks and then off for <i>r</i> ticks. Each switching interval is a <i>half-period</i>:</p>
+  <div class="eq">H = r &middot; T<sub>tick</sub>      P = 2 H      f = 1 / P      duty = 50 %</div>
+  <table>
+    <tr><th>LED</th><th>Rate r (ticks)</th><th>Half-period H</th><th>Period P</th><th>Frequency f</th></tr>
+    <tr><td>Red (PC11)</td><td>250</td><td>250 ms</td><td>500 ms</td><td>2 Hz</td></tr>
+    <tr><td>Green (PC12)</td><td>500</td><td>500 ms</td><td>1 s</td><td>1 Hz</td></tr>
+    <tr><td>Blue (PC13)</td><td>1000</td><td>1 s</td><td>2 s</td><td>0.5 Hz</td></tr>
+  </table>
+  <p>Note that the rate is the <i>half</i>-period. A common error is to quote 250 ms as the blink period.</p>
+
+  <h3>Error measures <span class="tag">two time bases</span></h3>
+  <p>Let the measured half-periods be &Delta;t<sub>k</sub>. Their error against the specification is e<sub>k</sub> = &Delta;t<sub>k</sub> &minus; r&middot;T<sub>tick</sub>. Report the mean &#275;, the sample standard deviation s and the maximum |e<sub>k</sub>|. Compute them in two time bases:</p>
+  <ul>
+    <li><b>Tick domain.</b> &Delta;t<sub>k</sub> is counted in ticks, so T<sub>tick</sub> = 1 by definition. This checks the <i>logic</i>: did the program do what its source says, and when?</li>
+    <li><b>Wall-clock domain.</b> &Delta;t<sub>k</sub> is measured by the host (or a scope) in seconds. This checks the <i>timing</i>, and depends on how good the clock is.</li>
+  </ul>
+
+  <h3>Probing and sampling <span class="tag">grad level</span></h3>
+  <p>A probe that samples a pin every T<sub>s</sub> cannot place an edge more precisely than T<sub>s</sub>. To estimate a half-period to within a fraction &epsilon; of H, you need T<sub>s</sub> &le; &epsilon;&middot;H. A probe must also sample at least twice per half-period to see every switching interval, so T<sub>s</sub> &le; H/2. The XCP loop of this example samples on a 10 ms event, which limits any XCP-measured edge time to &plusmn;10 ms. For red (H = 250 ms) that is 4 % of the half-period. So XCP can confirm state, but it cannot by itself confirm a 1 % timing claim.</p>
+
+  <div class="note"><b class="lbl">Live check</b>
+    Use the calculator to try your own numbers. Each run of the formulas here is the one you will apply to your data.
+    <div class="calc" style="margin-top:12px">
+      <label>Rate r (ticks)<input id="c-rate" type="number" min="0" step="1" value="250"></label>
+      <label>Tick length T<sub>tick</sub> (ms)<input id="c-tick" type="number" min="0.0001" step="0.0001" value="1.0000"></label>
+      <label>Probe period T<sub>s</sub> (ms)<input id="c-probe" type="number" min="0.001" step="0.1" value="10"></label>
+    </div>
+    <div class="stats">
+      <div class="stat"><small>Half-period H</small><b id="o-h">&mdash;</b></div>
+      <div class="stat"><small>Period P</small><b id="o-p">&mdash;</b></div>
+      <div class="stat"><small>Frequency f</small><b id="o-f">&mdash;</b></div>
+      <div class="stat"><small>Probe resolution T<sub>s</sub> / H</small><b id="o-eps">&mdash;</b></div>
+    </div>
+    <div class="verdict" id="o-verdict"></div>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section class="sec" id="part1">
+  <h2><span class="num">1</span>The algorithm on paper</h2>
+  <p class="sub">Open <code>src/main.c</code> in <code>DEVKIT-MPC5744P-Examples/…/LED_Blink_XCP_MPC5744P/</code>, and read <code>blink_task</code>, <code>io.c</code> and <code>include/board.h</code>. Work the answers out by hand before you run anything.</p>
+
+  <div class="task"><header><span class="id">1.1</span>Derive H and P for each LED.</header>
+    <p>Fill the table in your report. State the formula you used.</p>
+  </div>
+  <div class="task"><header><span class="id">1.2</span>Predict the first switching ticks.</header>
+    <p>Assume the scheduler starts at tick 0 and <code>blink_task</code> runs every tick. Predict the tick at which red, green and blue first turn on, and the first four switching ticks of red.</p>
+  </div>
+  <div class="task"><header><span class="id">1.3</span>Explain the disabled branch.</header>
+    <p>When an LED is disabled, the code sets <code>changed = now - rate</code> rather than <code>now</code>. What does the LED do the moment it is re-enabled, and why is that the intended behaviour?</p>
+  </div>
+  <div class="task"><header><span class="id">1.4</span>Quantify a coarser task.</header>
+    <p>Suppose the blink task were run with a 10 ms delay instead of 1 tick. What is the worst-case quantisation error of a 250-tick half-period, as a percentage? Use the sampling argument in the background section to justify the bound.</p>
+  </div>
+  <div class="task"><header><span class="id">1.5</span>Identify the input you cannot control.</header>
+    <p>On the board, which source of timing error is absent in the tick domain but present in the wall-clock domain? Name the component responsible on each platform.</p>
+  </div>
+  <p class="ans">Deliverable: the derivation (1.1 to 1.5) in Section 3 of your report.</p>
+</section>
+
+<!-- ============================================================ -->
+<section class="sec" id="part2">
+  <h2><span class="num">2</span>Build the Linux software-in-the-loop (SIL)</h2>
+  <p class="sub">The lab model is a host program. It runs the unmodified blink logic under the FreeRTOS POSIX port, and replaces the pins with logged virtual pins.</p>
+
+  <h3>Files and layout</h3>
+  <p>Create the directory <code>me568-lab/sil/</code> and put two files in it. Copy them exactly. The kernel is the FreeRTOS source on this machine, at <code>/projects/FreeRTOS/FreeRTOS/Source</code>.</p>
+  <ul>
+    <li><code>me568-lab/sil/FreeRTOSConfig.h</code>: the kernel configuration for the POSIX port</li>
+    <li><code>me568-lab/sil/led_blink_sil.c</code>: the blink logic from <code>src/main.c</code>, with virtual pins, a 10 ms probe and a driver task</li>
+    <li><code>me568-lab/sil/analyze_timing.py</code>: the analysis, added in Part 4</li>
+  </ul>
+
+  <h3>FreeRTOSConfig.h <span class="tag">copy</span></h3>
+  <div class="codewrap"><div class="codehead"><span>c</span><button type="button">Copy</button></div><pre><code>/* FreeRTOSConfig.h - lab configuration for the FreeRTOS POSIX (Linux) port */
+#ifndef FREERTOS_CONFIG_H
+#define FREERTOS_CONFIG_H
+
+#include &lt;limits.h&gt;
+#include &lt;pthread.h&gt;
+#include &lt;stdint.h&gt;
+
+#define configUSE_PREEMPTION                    1
+#define configUSE_IDLE_HOOK                     0
+#define configUSE_TICK_HOOK                     0
+#define configTICK_RATE_HZ                      ((TickType_t)1000)   /* 1 tick = 1 ms */
+#define configMAX_PRIORITIES                    5
+#define configMINIMAL_STACK_SIZE                ((unsigned short)PTHREAD_STACK_MIN)
+#define configMAX_TASK_NAME_LEN                 12
+#define configTOTAL_HEAP_SIZE                   ((size_t)(64 * 1024))
+#define configSUPPORT_STATIC_ALLOCATION         0
+#define configSUPPORT_DYNAMIC_ALLOCATION        1
+#define configUSE_16_BIT_TICKS                  0
+#define configUSE_MUTEXES                       1
+#define configUSE_TIMERS                        0
+#define configIDLE_SHOULD_YIELD                 1
+#define configCHECK_FOR_STACK_OVERFLOW          0
+#define configUSE_MALLOC_FAILED_HOOK            0
+#define configUSE_TRACE_FACILITY                0
+#define configCPU_CLOCK_HZ                      ((unsigned long)1000000000UL)
+
+#define INCLUDE_vTaskDelay                      1
+#define INCLUDE_vTaskDelayUntil                 1
+#define INCLUDE_vTaskDelete                     1
+#define INCLUDE_vTaskSuspend                    1
+
+#define configASSERT(x) if ((x) == 0) { for (;;) { } }
+
+#endif /* FREERTOS_CONFIG_H */</code></pre></div>
+
+  <h3>led_blink_sil.c <span class="tag">copy</span></h3>
+  <div class="codewrap"><div class="codehead"><span>c</span><button type="button">Copy</button></div><pre><code>/*
+ * led_blink_sil.c - software-in-the-loop (SIL) model of the RGB LED blink
+ * of LED_Blink_XCP_MPC5744P, running on FreeRTOS under the POSIX (Linux) port.
+ *
+ * The blink logic is the one of src/main.c. The hardware is replaced by:
+ *   - virtual LED pins: every change is logged with its FreeRTOS tick and a
+ *     CLOCK_MONOTONIC wall-clock time stamp
+ *   - a probe task that samples the pins every 10 ms (the XCP loop period)
+ *   - a driver task that changes red_rate at 5 s (an XCP DOWNLOAD)
+ * At 10 s the log is written to stdout as CSV: t_ms,tick,signal,value
+ */
+#include &lt;stdbool.h&gt;
+#include &lt;stdint.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;time.h&gt;
+
+#include "FreeRTOS.h"
+#include "task.h"
+
+#define LED_RED         0x01U   /* same bit values as include/board.h */
+#define LED_GREEN       0x02U
+#define LED_BLUE        0x04U
+
+#define RUN_MS          10000U  /* length of the simulation */
+#define CHANGE_MS       5000U   /* when red_rate is changed */
+#define PROBE_MS        10U     /* sampling period of the probe */
+#define LOG_MAX         65536U
+
+/* Parameters, as in src/main.c: rates in ticks, 1 tick = 1 ms nominal */
+volatile TickType_t red_rate = 250U;
+volatile TickType_t green_rate = 500U;
+volatile TickType_t blue_rate = 1000U;
+volatile bool red_enabled = true;
+volatile bool green_enabled = true;
+volatile bool blue_enabled = true;
+
+/* Virtual pins and the log */
+typedef enum { EV_EDGE, EV_SAMPLE, EV_PARAM } ev_kind_t;
+typedef struct {
+    uint64_t    t_ns;       /* wall clock */
+    TickType_t  tick;       /* FreeRTOS tick */
+    ev_kind_t   kind;
+    uint8_t     bits;       /* EV_EDGE: the LED bit; EV_SAMPLE: all pins */
+    uint8_t     on;         /* EV_EDGE: new state */
+    const char *name;       /* EV_PARAM: parameter name */
+    uint32_t    value;      /* EV_PARAM: new value */
+} ev_t;
+
+static ev_t     log_buf[LOG_MAX];
+static uint32_t log_n;
+static uint8_t  pin_state;  /* bit set = LED on */
+static uint64_t t0_ns;
+
+static uint64_t now_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &amp;ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+static void log_ev(ev_t e)
+{
+    if (log_n &lt; LOG_MAX) {
+        log_buf[log_n++] = e;
+    }
+}
+
+/* The board's io_leds(): drive the virtual pins, log every edge */
+static void sil_io_leds(uint8_t color, TickType_t tick)
+{
+    static const uint8_t bit[3] = { LED_RED, LED_GREEN, LED_BLUE };
+    uint8_t diff = (uint8_t)(pin_state ^ color);
+    uint64_t t = now_ns();
+    uint32_t i;
+
+    for (i = 0; i &lt; 3; i++) {
+        if ((diff &amp; bit[i]) != 0U) {
+            ev_t e = { t, tick, EV_EDGE, bit[i], (uint8_t)((color &amp; bit[i]) != 0U), NULL, 0 };
+            log_ev(e);
+        }
+    }
+    pin_state = color;
+}
+
+/* Blink task: the algorithm of blink_task() in src/main.c */
+typedef struct {
+    volatile TickType_t *rate;
+    volatile bool       *enabled;
+    uint8_t              mask;      /* LED_... */
+    TickType_t           changed;   /* tick of the last change */
+} blink_t;
+
+static blink_t blinks[3];           /* filled in by main() */
+#define BLINK_COUNT (sizeof blinks / sizeof blinks[0])
+
+static void blink_task(void *arg)
+{
+    TickType_t wake = xTaskGetTickCount();
+    TickType_t now;
+    TickType_t rate;
+    uint8_t color = 0;
+    uint32_t i;
+
+    (void)arg;
+    for (;;) {
+        now = wake;
+        for (i = 0; i &lt; BLINK_COUNT; i++) {
+            blink_t *b = &amp;blinks[i];
+            rate = *b-&gt;rate;
+            if (rate == 0U) {
+                rate = 1U;
+            }
+            if (!*b-&gt;enabled) {
+                color &amp;= (uint8_t)~b-&gt;mask;
+                b-&gt;changed = now - rate;
+            } else if ((now - b-&gt;changed) &gt;= rate) {
+                color ^= b-&gt;mask;
+                b-&gt;changed = now;
+            }
+        }
+        sil_io_leds(color, now);
+        vTaskDelayUntil(&amp;wake, pdMS_TO_TICKS(1U));
+    }
+}
+
+/* Probe: samples the pins every 10 ms, as the XCP loop does */
+static void probe_task(void *arg)
+{
+    TickType_t wake = xTaskGetTickCount();
+    (void)arg;
+    for (;;) {
+        ev_t e = { now_ns(), xTaskGetTickCount(), EV_SAMPLE, pin_state, 0, NULL, 0 };
+        log_ev(e);
+        vTaskDelayUntil(&amp;wake, pdMS_TO_TICKS(PROBE_MS));
+    }
+}
+
+/* Driver: the XCP master changes red_rate at 5 s, then the run ends at 10 s */
+static void driver_task(void *arg)
+{
+    uint32_t i;
+    (void)arg;
+
+    vTaskDelay(pdMS_TO_TICKS(CHANGE_MS));
+    red_rate = 100U;
+    ev_t e = { now_ns(), xTaskGetTickCount(), EV_PARAM, 0, 0, "red_rate", 100U };
+    log_ev(e);
+
+    vTaskDelay(pdMS_TO_TICKS(RUN_MS - CHANGE_MS));
+
+    printf("t_ms,tick,signal,value\n");
+    for (i = 0; i &lt; log_n; i++) {
+        const ev_t *x = &amp;log_buf[i];
+        double t_ms = (double)(x-&gt;t_ns - t0_ns) / 1e6;
+        switch (x-&gt;kind) {
+        case EV_EDGE:
+            printf("%.3f,%lu,%s,%u\n", t_ms, (unsigned long)x-&gt;tick,
+                   (x-&gt;bits == LED_RED) ? "red" : (x-&gt;bits == LED_GREEN) ? "green" : "blue",
+                   (unsigned)x-&gt;on);
+            break;
+        case EV_SAMPLE:
+            printf("%.3f,%lu,sample,%u\n", t_ms, (unsigned long)x-&gt;tick, (unsigned)x-&gt;bits);
+            break;
+        case EV_PARAM:
+            printf("%.3f,%lu,%s,%u\n", t_ms, (unsigned long)x-&gt;tick, x-&gt;name, (unsigned)x-&gt;value);
+            break;
+        }
+    }
+    fflush(stdout);
+    exit(0);
+}
+
+int main(void)
+{
+    blinks[0] = (blink_t){ &amp;blue_rate,  &amp;blue_enabled,  LED_BLUE,  0 };
+    blinks[1] = (blink_t){ &amp;green_rate, &amp;green_enabled, LED_GREEN, 0 };
+    blinks[2] = (blink_t){ &amp;red_rate,   &amp;red_enabled,   LED_RED,   0 };
+
+    xTaskCreate(blink_task,  "blink",  configMINIMAL_STACK_SIZE, NULL, 2, NULL);
+    xTaskCreate(probe_task,  "probe",  configMINIMAL_STACK_SIZE, NULL, 1, NULL);
+    xTaskCreate(driver_task, "driver", configMINIMAL_STACK_SIZE, NULL, 1, NULL);
+
+    t0_ns = now_ns();
+    vTaskStartScheduler();
+    return 1;   /* not reached */
+}</code></pre></div>
+
+  <h3>Build</h3>
+  <p>The line of commands below compiles and links the harness. It needs only gcc and the pthread library.</p>
+<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>cd me568-lab/sil
+export FR=/projects/FreeRTOS/FreeRTOS/Source
+gcc -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter \
+    -I. -I$FR/include -I$FR/portable/ThirdParty/GCC/Posix -I$FR/portable/ThirdParty/GCC/Posix/utils \
+    led_blink_sil.c $FR/tasks.c $FR/queue.c $FR/list.c \
+    $FR/portable/MemMang/heap_3.c \
+    $FR/portable/ThirdParty/GCC/Posix/port.c $FR/portable/ThirdParty/GCC/Posix/utils/wait_for_event.c \
+    -lpthread -o led_sil</code></pre></div>
+
+  <div class="task"><header><span class="id">2.1</span>Build with zero warnings.</header>
+    <label><input type="checkbox">The build completes and prints no warnings. Record the gcc version.</label>
+  </div>
+  <div class="task"><header><span class="id">2.2</span>Justify the allocator.</header>
+    <label><input type="checkbox">Read the memory allocation options of the FreeRTOS kernel (the <code>heap_N.c</code> files). In our tests, <code>heap_4</code> with a 64 KiB heap hung at start-up, and <code>heap_3</code> (which uses <code>malloc</code>) ran. Explain in one paragraph why the allocator matters for this port, and why the choice does not change the blink logic.</label>
+  </div>
+  <div class="task"><header><span class="id">2.3</span>Explain the pins.</header>
+    <label><input type="checkbox">In <code>sil_io_leds()</code>, explain why the edge log stores the tick number as well as the wall time, and which of the two is used to check the logic.</label>
+  </div>
+  <p class="ans">Deliverable: the build command, the gcc version, and one sentence for each of 2.1 to 2.3.</p>
+</section>
+
+<!-- ============================================================ -->
+<section class="sec" id="part3">
+  <h2><span class="num">3</span>Probe the virtual LEDs</h2>
+  <p class="sub">In the SIL the pin is a variable, and the probe is a task. Use the same method you will use on the board: sample the state on a fixed period and log it.</p>
+
+  <div class="task"><header><span class="id">3.1</span>Run the simulation.</header>
+    <p>The run takes about 11 s of wall-clock time, because the POSIX tick is slower than 1 ms (Part 4 explains why).</p>
+<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>cd me568-lab/sil
+timeout 30 ./led_sil &gt; run.csv
+head -n 4 run.csv</code></pre></div>
+    <label><input type="checkbox">The file <code>run.csv</code> has a header and about 1100 lines. The first edge is <code>red</code> with value 1 at tick 250.</label>
+  </div>
+  <div class="task"><header><span class="id">3.2</span>Read the four row types.</header>
+    <label><input type="checkbox">Describe the <code>sample</code> rows, the <code>red</code>/<code>green</code>/<code>blue</code> edge rows, and the <code>red_rate</code> parameter row, column by column.</label>
+  </div>
+  <div class="task"><header><span class="id">3.3</span>Predict the probe reading.</header>
+    <label><input type="checkbox">Before you open the analysis, predict the fraction of samples that show red on during the window 1 s to 5 s. Give your reasoning, then check it in Part 4.</label>
+  </div>
+  <div class="task"><header><span class="id">3.4</span>Why vTaskDelayUntil.</header>
+    <label><input type="checkbox">The probe and blink tasks use <code>vTaskDelayUntil</code>, not <code>vTaskDelay</code>. Explain what drift would accumulate with <code>vTaskDelay</code> and why a SIL that measures periods must avoid it.</label>
+  </div>
+  <p class="ans">Deliverable: the first ten lines of <code>run.csv</code> and the answers to 3.2 to 3.4.</p>
+</section>
+
+<!-- ============================================================ -->
+<section class="sec" id="part4">
+  <h2><span class="num">4</span>Prove the timing</h2>
+  <p class="sub">Analyse the log in both time bases, and state a pass or fail verdict for each criterion.</p>
+
+  <h3>analyze_timing.py <span class="tag">copy</span></h3>
+  <div class="codewrap"><div class="codehead"><span>python</span><button type="button">Copy</button></div><pre><code>#!/usr/bin/env python3
+"""analyze_timing.py - timing report for one run of led_blink_sil.
+
+  ./led_sil &gt; run.csv
+  ./analyze_timing.py run.csv
+
+Columns of run.csv: t_ms (wall clock, ms), tick (FreeRTOS tick), signal, value.
+  signal = red | green | blue   value = 1 (on) or 0 (off)   an LED edge
+  signal = sample               value = pin bits (red 1, green 2, blue 4)
+  signal = red_rate             value = new rate (a parameter change)
+
+Two time bases are checked:
+  tick domain  - the half-period the program produced, counted in ticks
+  wall domain  - the same half-period in milliseconds of the host clock
+"""
+import csv
+import statistics
+import sys
+
+LEDS = ("red", "green", "blue")
+START_RATE = {"red": 250, "green": 500, "blue": 1000}   # ticks, as in main.c
+PIN_BIT = {"red": 1, "green": 2, "blue": 4}
+
+
+def main(path):
+    rate = {c: [(-1, START_RATE[c])] for c in LEDS}     # (tick, rate) history
+    edges = {c: [] for c in LEDS}                       # (tick, t_ms)
+    samples = []                                        # (tick, t_ms, bits)
+    changes = []                                        # ticks of parameter changes
+
+    with open(path, newline="") as f:
+        for row in csv.DictReader(f):
+            tick = int(row["tick"])
+            t_ms = float(row["t_ms"])
+            sig = row["signal"]
+            if sig in LEDS:
+                edges[sig].append((tick, t_ms))
+            elif sig == "sample":
+                samples.append((tick, t_ms, int(row["value"])))
+            elif sig.endswith("_rate"):
+                rate[sig[:-5]].append((tick, int(row["value"])))
+                changes.append(tick)
+
+    # Effective length of one tick on the host clock, from the samples
+    tick_ms = (samples[-1][1] - samples[0][1]) / (samples[-1][0] - samples[0][0])
+    print("Effective tick length on this host: %.4f ms (nominal 1.0000 ms)" % tick_ms)
+    print("Run length: %.1f ms wall clock for %d ticks"
+          % (samples[-1][1], samples[-1][0]))
+    print()
+
+    def rate_at(c, tick):
+        value = None
+        for t, r in rate[c]:
+            if t &lt;= tick:
+                value = r
+        return value
+
+    print("%-6s %8s %6s %12s %12s %14s %16s" %
+          ("LED", "rate", "n", "tick mean", "tick max|e|", "wall mean ms", "cal. max|e| ms"))
+    for c in LEDS:
+        ev = edges[c]
+        groups = {}
+        for (k0, w0), (k1, w1) in zip(ev, ev[1:]):
+            # skip the interval that contains a parameter change
+            if any(k0 &lt; ch &lt;= k1 for ch in changes):
+                continue
+            expect = rate_at(c, k0)
+            groups.setdefault(expect, []).append((k1 - k0, w1 - w0))
+        for expect in sorted(groups):
+            ticks = [d[0] for d in groups[expect]]
+            walls = [d[1] for d in groups[expect]]
+            tick_err = [abs(x - expect) for x in ticks]
+            # calibrated: the expectation is the rate times the measured tick
+            wall_err = [abs(w - expect * tick_ms) for w in walls]
+            print("%-6s %8d %6d %12.2f %12d %14.2f %14.2f" % (
+                c, expect, len(ticks), statistics.mean(ticks), max(tick_err),
+                statistics.mean(walls), max(wall_err)))
+    print()
+
+    # Probe check: the sampled pin state, as the 10 ms XCP loop sees it
+    print("Probe duty cycle (fraction of samples with the LED on, 1 s to end):")
+    late = [s for s in samples if s[0] &gt;= 1000]
+    for c in LEDS:
+        on = sum(1 for s in late if s[2] &amp; PIN_BIT[c])
+        print("  %-6s %.3f" % (c, on / len(late)))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: analyze_timing.py run.csv")
+    main(sys.argv[1])</code></pre></div>
+
+  <h3>Run</h3>
+<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>cd me568-lab/sil
+python3 analyze_timing.py run.csv</code></pre></div>
+
+  <h3>Reference output</h3>
+  <p>This is the output of one run on the author's Linux host. Your wall-clock numbers will differ. The tick-domain numbers must match.</p>
+<div class="codewrap"><div class="codehead"><span>text</span><button type="button">Copy</button></div><pre><code>Effective tick length on this host: 1.1026 ms (nominal 1.0000 ms)
+Run length: 11015.9 ms wall clock for 9991 ticks
+
+LED        rate      n    tick mean  tick max|e|   wall mean ms   cal. max|e| ms
+red         100     49       100.00            0         110.42           2.09
+red         250     19       250.00            0         275.55           4.08
+green       500     18       500.00            0         551.57           5.80
+blue       1000      8      1000.00            0        1102.49           4.88
+
+Probe duty cycle (fraction of samples with the LED on, 1 s to end):
+  red    0.500
+  green  0.500
+  blue   0.556</code></pre></div>
+
+  <h3>Criteria</h3>
+  <table>
+    <tr><th>ID</th><th>Criterion</th><th>Basis</th><th>Reference result</th></tr>
+    <tr><td><span class="crit">C1</span></td><td>In the tick domain, the maximum |e| is 0 ticks for every LED and every rate.</td><td>The logic is exact by construction, so any error is a bug.</td><td class="ok">Pass (0 for all rows)</td></tr>
+    <tr><td><span class="crit">C2</span></td><td>The effective tick length is within 1 % of 1.0000 ms.</td><td>Tests the host as a timebase.</td><td class="bad">Fail (1.1026 ms, 10.3 % slow)</td></tr>
+    <tr><td><span class="crit">C3</span></td><td>After calibration by the measured tick, the maximum |e| is at most 10 ms for every LED.</td><td>Tests that the scheduling jitter is bounded.</td><td class="ok">Pass (max 5.80 ms)</td></tr>
+  </table>
+
+  <div class="task"><header><span class="id">4.1</span>Record your tick length.</header>
+    <label><input type="checkbox">Run three times, and record the effective tick length of each run. Give the mean and the spread.</label>
+  </div>
+  <div class="task"><header><span class="id">4.2</span>Verify C1.</header>
+    <label><input type="checkbox">Confirm C1 for your run. If it fails, a rate or a state is wrong in your code, so find and fix the cause before going on.</label>
+  </div>
+  <div class="task"><header><span class="id">4.3</span>Explain C2.</header>
+    <label><input type="checkbox">C2 fails on a typical Linux host. Explain why, using the path that generates the tick: a thread that calls <code>usleep()</code> and signals the running task. Name two overheads that add to each period.</label>
+  </div>
+  <div class="task"><header><span class="id">4.4</span>Decide what you can claim.</header>
+    <label><input type="checkbox">State the strongest claim the SIL supports. Use the wording "the program's logic is correct, in ticks" unless C2 is met. Explain why a timing claim in milliseconds cannot be made from this host.</label>
+  </div>
+  <div class="task"><header><span class="id">4.5</span>Stress the timebase (optional).</header>
+    <label><input type="checkbox">Run the program while another CPU-bound process is active (for example <code>yes &gt; /dev/null</code> in a second terminal). Record how C2 and C3 change. Stop the extra process afterwards.</label>
+  </div>
+  <p class="ans">Deliverable: the three tick lengths, the analysis output for your best run, and the verdicts for C1 to C3.</p>
+</section>
+
+<!-- ============================================================ -->
+<section class="sec" id="part5">
+  <h2><span class="num">5</span>SIL test cases</h2>
+  <p class="sub">A test is a stimulus, an expected result and a pass criterion. Each test is decided from <code>run.csv</code>, not from the console.</p>
+
+  <table>
+    <tr><th>ID</th><th>Stimulus</th><th>Expected result</th><th>Pass criterion</th></tr>
+    <tr><td>T1</td><td>Start-up from tick 0</td><td>First edges: red on at tick 250, green on at 500, blue on at 1000</td><td>Exact tick match for all three</td></tr>
+    <tr><td>T2</td><td>Steady state, 1 s to 5 s</td><td>Red duty 0.50</td><td>|duty &minus; 0.50| &le; 0.02</td></tr>
+    <tr><td>T3</td><td>red_rate = 100 at tick 5001 (driver task)</td><td>Every red half-period after the change is 100 ticks</td><td>Exact tick match for every interval after the change</td></tr>
+    <tr><td>T4</td><td>red_enabled = false at 7 s, then true again</td><td>Red off from the next tick, and on again at once</td><td>Probe shows red off for every sample after 7 s; the re-enable edge is at the next tick</td></tr>
+    <tr><td>T5</td><td>red_rate = 0</td><td>Treated as 1 tick, so red toggles every tick</td><td>All red half-periods are 1 tick</td></tr>
+  </table>
+
+  <div class="task"><header><span class="id">5.1</span>Verify T1 to T3.</header>
+    <label><input type="checkbox">T1 and T3 are read from the edge rows. For T2, change the <code>late</code> filter in <code>analyze_timing.py</code> to the 1 s to 5 s window, and compute the duty of red only.</label>
+  </div>
+  <div class="task"><header><span class="id">5.2</span>Implement T4 (student code).</header>
+    <label><input type="checkbox">In <code>driver_task()</code>, after the rate change, add a step that clears <code>red_enabled</code> at 7 s and sets it again at 8 s. The driver's final delay must still end the run at 10 s. Record the diff you made.</label>
+  </div>
+  <div class="task"><header><span class="id">5.3</span>Predict and test T5.</header>
+    <label><input type="checkbox">Before you change anything, predict the red edge ticks if <code>red_rate</code> is set to 0 at 2 s. Make the change in a copy named <code>led_blink_sil_t5.c</code>, run it, and compare.</label>
+  </div>
+  <p class="ans">Deliverable: a verdict (pass or fail) for T1 to T5, each with the one table or count that decides it.</p>
+</section>
+
+<!-- ============================================================ -->
+<section class="sec" id="part6">
+  <h2><span class="num">6</span>Flash and debug the board</h2>
+  <p class="sub">The same blink logic now runs on the MPC5744P, with the real tick. Use the example's own build (the HEX file), and the opensda tools of this repository.</p>
+
+  <div class="warn"><b class="lbl">Safety and state</b>
+    Programming erases the whole code flash, and only one server may hold the probe at a time. Close any IDE debug session before you start. Flash only the HEX file that your own build produced. The commands below use <code>DEVKIT-MPC5744P-Examples/…/</code>, where the dots stand for the path from the repository root to the LED example. Find it yourself with <code>find DEVKIT-MPC5744P-Examples -name "LED_Blink_XCP_MPC5744P*"</code>.
+  </div>
+
+  <h3>6.1 Build the HEX file</h3>
+<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>make -C DEVKIT-MPC5744P-Examples/…/LED_Blink_XCP_MPC5744P hex
+ls -l DEVKIT-MPC5744P-Examples/…/*.hex</code></pre></div>
+  <div class="task"><header><span class="id">6.1</span>Build and inspect.</header>
+    <label><input type="checkbox">Confirm the <code>.hex</code> file exists. Record its name and size. Record the ELF file that the same build produced, since you will need it for GDB.</label>
+  </div>
+
+  <h3>6.2 Flash and verify</h3>
+  <p>The opensda client starts its own GDB server, programs the image, verifies it, resets the target, and leaves the program running.</p>
+<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>/projects/opensda/target/release/opensda flash --verify DEVKIT-MPC5744P-Examples/…/*.hex</code></pre></div>
+  <div class="task"><header><span class="id">6.2</span>Flash the board.</header>
+    <label><input type="checkbox">The flash command completes without an error and the target is reset. If it fails, read the message: a missing device is a USB permission problem, and a busy probe means another server is running.</label>
+  </div>
+
+  <h3>6.3 Debug with GDB</h3>
+  <p>To inspect the running program, start the server yourself and attach GDB to it. The server keeps the probe, so stop any other server first.</p>
+<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>opensda-server -device=MPC5744P -startserver -singlesession \
+    -serverport=7224 -interface=OPENSDA -speed=5000 -port=USB1</code></pre></div>
+<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>powerpc-eabivle-gdb DEVKIT-MPC5744P-Examples/…/LED_Blink_XCP_MPC5744P.elf -ex "target remote :7224"</code></pre></div>
+<div class="codewrap"><div class="codehead"><span>text</span><button type="button">Copy</button></div><pre><code>(gdb) monitor reset
+(gdb) break main
+(gdb) continue
+(gdb) print red_rate
+(gdb) print/d green_rate
+(gdb) print blue_enabled
+(gdb) print red_led
+(gdb) x/1bx &amp;red_led
+(gdb) set var red_rate = 100
+(gdb) continue
+(gdb) print red_led
+(gdb) detach</code></pre></div>
+
+  <div class="task"><header><span class="id">6.3</span>Read the parameters in GDB.</header>
+    <label><input type="checkbox">Read <code>red_rate</code>, <code>green_rate</code> and <code>blue_rate</code> and the three <code>_enabled</code> flags. The values must be 250, 500, 1000, and true. Record the transcript.</label>
+  </div>
+  <div class="task"><header><span class="id">6.4</span>Change a rate live.</header>
+    <label><input type="checkbox">Use <code>set var red_rate = 100</code>, then confirm the change in the next measurement of Part 6.5. Explain why a volatile RAM parameter can be changed this way while the program runs.</label>
+  </div>
+
+  <h3>6.5 Measure with the scope</h3>
+  <p>The RGB LED is active low: the pin is driven low to light the LED. Probe the three pins PC11 (red), PC12 (green) and PC13 (blue), with the ground of the probe on the board ground. Check the schematic or test points for your board revision. Measure ten consecutive edges of each colour and compute the same statistics as in Part 4.</p>
+  <div class="task"><header><span class="id">6.5</span>Measure all three colours.</header>
+    <label><input type="checkbox">Fill in the hardware table in your report. Include a screenshot of the scope showing red and green together.</label>
+  </div>
+  <div class="task"><header><span class="id">6.6</span>Verify the hardware criterion.</header>
+    <label><input type="checkbox">H1: the mean red half-period is 250 ms within 1 %, and each colour's maximum error is within 1 % of its half-period. Decide pass or fail, and state the instrument's time resolution as the limit of the test.</label>
+  </div>
+  <div class="note"><b class="lbl">Optional</b>
+    The example also has a QEMU test (<code>make qemu-test QEMU=/path/to/qemu-system-ppc</code>) that uses the e200 fork of QEMU. Run it only if you have that fork. Compare it with your SIL: it checks the same program, but its tick is not the board's.
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section class="sec" id="part7">
+  <h2><span class="num">7</span>Compare SIL and hardware</h2>
+  <p class="sub">Each claim must name the evidence that supports it.</p>
+  <table>
+    <tr><th>Claim</th><th>SIL, tick domain</th><th>SIL, wall-clock</th><th>Board, scope</th><th>Supported?</th></tr>
+    <tr><td>Red logic at rate 250</td><td>Exact (C1)</td><td>&mdash;</td><td>&mdash;</td><td>&nbsp;</td></tr>
+    <tr><td>Red half-period is 250 ms</td><td>&mdash;</td><td>Fails C2 unless calibrated</td><td>H1</td><td>&nbsp;</td></tr>
+    <tr><td>Rate change takes effect within one tick</td><td>T3</td><td>&mdash;</td><td>Part 6.4</td><td>&nbsp;</td></tr>
+    <tr><td>Probe of on/off state is reliable at 10 ms</td><td>T2</td><td>&mdash;</td><td>Scope</td><td>&nbsp;</td></tr>
+  </table>
+  <div class="task"><header><span class="id">7.1</span>Fill the table.</header>
+    <label><input type="checkbox">Mark each row supported, partly supported or not supported, with the evidence. Explain every row you did not mark as fully supported.</label>
+  </div>
+  <div class="task"><header><span class="id">7.2</span>Uncertainty budget.</header>
+    <label><input type="checkbox">List every source of error in your hardware measurement, with its size: the probe or scope time resolution, the crystal accuracy, the tick jitter of the board, and any loading of the LED pin by your probe. Combine them into one bound for the half-period.</label>
+  </div>
+  <div class="task"><header><span class="id">7.3</span>Could XCP have proved it?</header>
+    <label><input type="checkbox">The XCP DAQ samples on the 10 ms event. State, with a calculation, whether XCP could have passed criterion H1. Say what XCP is still good for in this lab.</label>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section class="sec" id="report">
+  <h2><span class="num">8</span>Lab report</h2>
+  <p class="sub">Submit one document with the sections below in this order. Copy the template into your own file. Each section is marked with the parts it draws on.</p>
+
+  <div class="field"><b>1 &middot; Title, names and date</b>Lab title, team members, date, instructor, the host (output of <code>uname -a</code>), gcc version, and the board serial number or revision.</div>
+  <div class="field"><b>2 &middot; Objective and hypotheses (Background, Parts 1 and 4)</b>H0: the blink logic switches each LED at its rate in ticks. H1: the red half-period on the board is 250 ms within 1 %. State what would falsify each.</div>
+  <div class="field"><b>3 &middot; Derivation (Part 1)</b>Your answers to 1.1 to 1.5, with the formulas.</div>
+  <div class="field"><b>4 &middot; Method (Parts 2 to 6)</b>The build and run commands you used, every change you made to the code, and the diff of your T4 and T5 changes.</div>
+  <table class="fill">
+    <tr><th>Result</th><th>Rate</th><th>n</th><th>Mean (ticks)</th><th>Max |e| (ticks)</th><th>Mean (ms)</th><th>Max |e| calibrated (ms)</th></tr>
+    <tr><td>SIL, red</td><td>250</td><td></td><td></td><td></td><td></td><td></td></tr>
+    <tr><td>SIL, green</td><td>500</td><td></td><td></td><td></td><td></td><td></td></tr>
+    <tr><td>SIL, blue</td><td>1000</td><td></td><td></td><td></td><td></td><td></td></tr>
+    <tr><td>Board, red (scope)</td><td>250</td><td></td><td></td><td></td><td></td><td></td></tr>
+    <tr><td>Board, green (scope)</td><td>500</td><td></td><td></td><td></td><td></td><td></td></tr>
+    <tr><td>Board, blue (scope)</td><td>1000</td><td></td><td></td><td></td><td></td><td></td></tr>
+  </table>
+  <div class="field"><b>5 &middot; Results (Parts 4 and 6)</b>The tables above, the SIL analysis output, the GDB transcript from 6.3, the scope screenshot from 6.5, and the three tick lengths from 4.1.</div>
+  <div class="field"><b>6 &middot; Analysis (Part 7)</b>The uncertainty budget from 7.2, the explanation of C2 from 4.3, and the answer to 7.3.</div>
+  <table class="fill">
+    <tr><th>Test</th><th>Verdict (pass / fail)</th><th>Deciding evidence</th></tr>
+    <tr><td>C1, C2, C3 (SIL)</td><td></td><td></td></tr>
+    <tr><td>T1 to T5 (SIL)</td><td></td><td></td></tr>
+    <tr><td>H1 (board)</td><td></td><td></td></tr>
+  </table>
+  <div class="field"><b>7 &middot; Conclusions</b>Three numbered statements. Each must be labelled with the evidence that proves it: "proven in ticks by &hellip;", "measured on the board by &hellip;", or "not established, because &hellip;".</div>
+  <div class="field"><b>8 &middot; Appendices</b>The full <code>run.csv</code> for your best run, your code changes, and the transcript of the GDB session.</div>
+  <div class="note"><b class="lbl">Grading</b>
+    Reproducibility of your numbers from the commands you give (30 %). Correct derivation and sampling argument (25 %). Honest verdicts, including the ones that fail (25 %). Clarity and format of the report (20 %).
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section class="sec" id="appendix">
+  <h2><span class="num">A</span>Appendix: commands and troubleshooting</h2>
+  <p class="sub">Quick reference. Every command is copyable. The debugging steps are the ones we used when building this lab.</p>
+
+  <h3>SIL debugging</h3>
+<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>cd me568-lab/sil
+gdb -q --args ./led_sil</code></pre></div>
+<div class="codewrap"><div class="codehead"><span>text</span><button type="button">Copy</button></div><pre><code>(gdb) break sil_io_leds
+(gdb) run &gt; run.csv
+(gdb) print color
+(gdb) print/d red_rate
+(gdb) continue
+(gdb) bt</code></pre></div>
+<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>strace -f -c ./led_sil &gt; /dev/null</code></pre></div>
+
+  <h3>Board debugging, summary</h3>
+<div class="codewrap"><div class="codehead"><span>bash</span><button type="button">Copy</button></div><pre><code>make -C DEVKIT-MPC5744P-Examples/…/LED_Blink_XCP_MPC5744P hex
+/projects/opensda/target/release/opensda flash --verify DEVKIT-MPC5744P-Examples/…/*.hex
+/projects/opensda/target/release/opensda verify DEVKIT-MPC5744P-Examples/…/*.hex</code></pre></div>
+
+  <h3>Troubleshooting</h3>
+  <table>
+    <tr><th>Symptom</th><th>Cause and fix</th></tr>
+    <tr><td>The SIL prints nothing and uses 100 % CPU. <code>strace</code> shows no system calls after <code>sched</code>.</td><td>A failed heap allocation at scheduler start. Use <code>heap_3</code> as in the build line. If you change the heap, check the start-up with a one-task test first.</td></tr>
+    <tr><td>The SIL run takes about 11 s instead of 10 s.</td><td>Expected. The host tick is slower than 1 ms, so 10 000 ticks take longer. Use the tick count in the log, not the wall clock, for C1.</td></tr>
+    <tr><td><code>analyze_timing.py</code> raises a <code>KeyError</code>.</td><td>The CSV column names changed. The header must be <code>t_ms,tick,signal,value</code>.</td></tr>
+    <tr><td>The board LEDs never change.</td><td>The program is not running. Check the flash, then <code>monitor reset</code> in GDB and <code>print red_enabled</code>.</td></tr>
+    <tr><td>GDB shows wrong variable values.</td><td>The ELF does not match the flashed HEX. Rebuild both with one <code>make</code>, flash again, and reconnect.</td></tr>
+    <tr><td>The flash client reports no device.</td><td>The USB probe is not accessible to your user. The udev rule of the opensda package is the fix; see the repository README.</td></tr>
+    <tr><td>GDB cannot connect to <code>:7224</code>.</td><td>The server did not start, or another server holds the probe. Stop the other process and start the server again.</td></tr>
+  </table>
+</section>
+
+</main>
+</div>
+
+<footer>
+  <div class="bar"></div>
+  <p>Colours follow Purdue University brand guidance: Boilermaker Gold #CFB991 and Purdue Black #000000, with Aged Gold #8E6F3E and Dust #EBD99F as supporting tints. Sources: <a href="https://www.purdue.edu/brand-studio/brand/visual-identity/">Purdue Brand Studio, visual identity</a>; <a href="https://polytechnic.purdue.edu/brand-guide/download-logos-templates-and-other-resources/colors">Purdue Polytechnic brand guide, colours</a>. The Purdue wordmark and logo are not reproduced here.</p>
+  <p>Software: FreeRTOS kernel (MIT licence), the POSIX port. Example: DEVKIT-MPC5744P-Examples, LED_Blink_XCP_MPC5744P. Host tests in this lab were run with gcc on Linux and the POSIX port of the FreeRTOS kernel.</p>
+</footer>
+
+<script>
+(function () {
+  // Copy buttons for every code block
+  document.querySelectorAll('.codewrap').forEach(function (wrap) {
+    var btn = wrap.querySelector('button');
+    btn.addEventListener('click', function () {
+      var text = wrap.querySelector('pre').innerText;
+      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+        .then(function () { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 1400); })
+        .catch(function () {
+          var r = document.createRange(); r.selectNodeContents(wrap.querySelector('pre'));
+          var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+          btn.textContent = 'Selected'; setTimeout(function () { btn.textContent = 'Copy'; }, 1400);
+        });
+    });
+  });
+
+  // Task checkboxes remember their state in this browser
+  document.querySelectorAll('.task input[type=checkbox]').forEach(function (cb, i) {
+    var key = 'me568-lab-' + location.pathname + '-' + i;
+    cb.checked = localStorage.getItem(key) === '1';
+    cb.addEventListener('change', function () { localStorage.setItem(key, cb.checked ? '1' : '0'); });
+  });
+
+  // Timing calculator
+  var rate = document.getElementById('c-rate'), tick = document.getElementById('c-tick'), probe = document.getElementById('c-probe');
+  function fmt(x) { return (Math.abs(x) >= 1000) ? x.toFixed(0) : x.toPrecision(4); }
+  function update() {
+    var r = parseFloat(rate.value), t = parseFloat(tick.value), s = parseFloat(probe.value);
+    var h = r * t, p = 2 * h, f = h > 0 ? 1000 / p : 0, eps = h > 0 ? s / h : NaN;
+    document.getElementById('o-h').textContent = h > 0 ? fmt(h) + ' ms' : '—';
+    document.getElementById('o-p').textContent = p > 0 ? fmt(p) + ' ms' : '—';
+    document.getElementById('o-f').textContent = f > 0 ? f.toPrecision(4) + ' Hz' : '—';
+    document.getElementById('o-eps').textContent = isNaN(eps) ? '—' : (100 * eps).toPrecision(3) + ' %';
+    var v = document.getElementById('o-verdict');
+    if (!(h > 0) || isNaN(s)) { v.textContent = ''; return; }
+    if (s <= h / 2) { v.innerHTML = '<span class="ok">Probe OK:</span> at least two samples per half-period (T<sub>s</sub> ≤ H/2).'; }
+    else { v.innerHTML = '<span class="bad">Undersampled:</span> the probe cannot see every edge (T<sub>s</sub> > H/2).'; }
+  }
+  [rate, tick, probe].forEach(function (el) { el.addEventListener('input', update); });
+  update();
+})();
+</script>
+</body>
+</html>
