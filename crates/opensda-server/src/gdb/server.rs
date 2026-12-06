@@ -607,6 +607,10 @@ impl<'a, C: Conn> Session<'a, C> {
         }
         match self.wait_stop()? {
             Some(reason) => {
+                if matches!(reason, StopReason::Watchpoint { .. }) {
+                    println!("Preset data breakpoint encountered.");
+                    println!(" ");
+                }
                 self.last_sig = stop_signal(reason);
                 reply(format!("T{:02X}", self.last_sig).as_bytes())
             }
