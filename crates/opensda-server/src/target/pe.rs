@@ -623,27 +623,20 @@ impl Target for PeTarget {
         Ok(())
     }
 
-    /// Two USB batches: restore + GO (+ status), then debug entry.
+    /// Two USB batches per instruction stepped (see `step_once`).
     fn step(&mut self) -> TResult<()> {
-        let (cpuscr, ops) = self.leave_debug_plan()?;
-        let mut scans = Self::exec_scans(&ops, false);
-        scans.extend([ocmd(OCMD_GO | rs::CPUSCR), Self::cpuscr_scan(cpuscr), ocmd(rs::NOREG)]);
-        let caps = self.scan(&scans)?;
-        Self::exec_results(&caps, &ops, false)?;
-        let mut osr = caps[caps.len() - 1].to_u64();
-        let t0 = Instant::now();
-        while osr & OSR_DEBUG == 0 {
-            osr = self.osr()?;
-            if t0.elapsed() > Duration::from_secs(2) {
-                self.running = true;
-                return Err(TargetError::Other("step did not complete".into()));
-            }
+        // After a data watchpoint (CTL[PCOFST] != 0) the first GO only runs
+        // the nop that leave_debug_plan feeds; the instruction at the PC
+        // needs a second one. P&E's step advances the PC here.
+        let h = self.halted()?;
+        let refetch = !h.pc_dirty && (h.cpuscr[5] >> CTL_PCOFST_SHIFT) & 0xF != 0;
+        self.step_once()?;
+        if refetch {
+            self.step_once()?;
         }
-        self.enter_debug()?;
         self.pending = Some(StopReason::Step);
         Ok(())
     }
-
     fn reset(&mut self, halt: bool) -> TResult<()> {
         // Assert RESET and route the TAP to the OnCE, as P&E does.
         self.pins(&[&[0x0F, 0x65, 0xFC], &[0x0F, 0x66, 0x04], &[0x0F, 0x87, 0xFF], &[0x0F, 0x65, 0x7C], &[0x0F, 0x65, 0x74]])?;
@@ -935,6 +928,26 @@ impl Target for PeTarget {
 }
 
 impl PeTarget {
+    /// One instruction: restore + GO (+ status), then debug entry.
+    fn step_once(&mut self) -> TResult<()> {
+        let (cpuscr, ops) = self.leave_debug_plan()?;
+        let mut scans = Self::exec_scans(&ops, false);
+        scans.extend([ocmd(OCMD_GO | rs::CPUSCR), Self::cpuscr_scan(cpuscr), ocmd(rs::NOREG)]);
+        let caps = self.scan(&scans)?;
+        Self::exec_results(&caps, &ops, false)?;
+        let mut osr = caps[caps.len() - 1].to_u64();
+        let t0 = Instant::now();
+        while osr & OSR_DEBUG == 0 {
+            osr = self.osr()?;
+            if t0.elapsed() > Duration::from_secs(2) {
+                self.running = true;
+                return Err(TargetError::Other("step did not complete".into()));
+            }
+        }
+        self.enter_debug()?;
+        Ok(())
+    }
+
     /// The C55 block masks above were read from an MPC5744P; on any other
     /// device a wrong select mask could erase the wrong blocks, so refuse.
     fn check_code_flash(&self, addr: u32, len: u32) -> TResult<()> {
