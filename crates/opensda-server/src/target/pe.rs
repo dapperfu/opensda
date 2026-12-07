@@ -53,9 +53,37 @@ mod rs {
     pub const NEXUS: u64 = 0x7C;
 }
 
-/// OSR bits (LSB = 0).
+/// OSR bits (LSB = 0). A halted MPC5744P reads `0x209`.
 const OSR_DEBUG: u64 = 1 << 3;
 const OSR_ERR: u64 = 1 << 8;
+/// Ten-bit OSR with every bit set: TDO stayed high, so the OnCE was not
+/// shifting yet. DEBUG is set in that pattern too, which is not a halt.
+const OSR_STUCK: u64 = (1 << 10) - 1;
+
+/// True when `osr` is a core sitting in debug mode. All-ones is the scan
+/// result while TDO is held high (right after RESET, before the OnCE answers)
+/// and must not count: it sets DEBUG and would start debug-mode instructions
+/// that never run.
+fn osr_halted(osr: u64) -> bool {
+    let osr = osr & OSR_STUCK;
+    // FIXED_ONE is bit 0 of every real OnCE status. A shifted-in word can
+    // have DEBUG set without it (TDO noise); that is not a halt.
+    osr & 1 == 1 && osr & OSR_DEBUG != 0 && osr != OSR_STUCK
+}
+
+/// A real OnCE status: bit 0 is the fixed 1 and bit 1 is clear. All-ones and
+/// all-zeros are the scan while TDO is stuck, not a core state.
+fn osr_live(osr: u64) -> bool {
+    let osr = osr & OSR_STUCK;
+    osr & 0b11 == 1
+}
+
+/// The core is clocked and answering, but not in debug. The OCR request
+/// written while RESET is held does not keep the core there: after release
+/// an MPC5744P sits in wait (`0x205`) until the request is written again.
+fn osr_needs_debug_request(osr: u64) -> bool {
+    osr_live(osr) && !osr_halted(osr)
+}
 
 /// OCR values P&E writes: halt request, run, and running.
 const OCR_HALT: u32 = 0x1807;
@@ -438,7 +466,7 @@ impl PeTarget {
         let mut out = Vec::new();
         for (i, &Exec(insn, _)) in ops.iter().enumerate() {
             let osr = caps[i * step + 2].to_u64();
-            if osr & OSR_DEBUG == 0 {
+            if !osr_halted(osr) {
                 return Err(TargetError::Other(format!("instruction {insn:#010x}: OnCE status {osr:#05x}")));
             }
             if osr & OSR_ERR != 0 {
@@ -591,7 +619,7 @@ impl Target for PeTarget {
         self.write_once32(rs::OCR, OCR_HALT)?;
         self.write_once32(rs::DBCR0, DBCR0_EDM)?;
         let t0 = Instant::now();
-        while self.osr()? & OSR_DEBUG == 0 {
+        while !osr_halted(self.osr()?) {
             if t0.elapsed() > Duration::from_secs(2) {
                 return Err(TargetError::Other("Can not enter background mode.".into()));
             }
@@ -669,8 +697,23 @@ impl Target for PeTarget {
         self.pins(&[&[0x0F, 0x64]])?;
         self.halted = None;
         let t0 = Instant::now();
-        while self.osr()? & OSR_DEBUG == 0 {
+        let mut requested = false;
+        loop {
+            let osr = self.osr()?;
+            if osr_halted(osr) {
+                break;
+            }
+            // OCR written under RESET is gone once the core is clocking. A
+            // live status that is not debug (wait is `0x205` on this part)
+            // needs the halt request again, or the poll never sees DEBUG.
+            if !requested && osr_needs_debug_request(osr) {
+                crate::gdb::vlog!("OSR {osr:#05x} after reset; requesting debug");
+                self.write_once32(rs::OCR, OCR_HALT)?;
+                self.write_once32(rs::DBCR0, DBCR0_EDM)?;
+                requested = true;
+            }
             if t0.elapsed() > Duration::from_secs(2) {
+                crate::gdb::vlog!("OSR {osr:#05x}: not in debug after reset");
                 return Err(TargetError::Other("Can not enter background mode.".into()));
             }
         }
@@ -689,7 +732,7 @@ impl Target for PeTarget {
         if !self.running {
             return Ok(None);
         }
-        if self.osr()? & OSR_DEBUG == 0 {
+        if !osr_halted(self.osr()?) {
             return Ok(None);
         }
         Ok(Some(self.enter_debug()?))
@@ -937,7 +980,7 @@ impl PeTarget {
         Self::exec_results(&caps, &ops, false)?;
         let mut osr = caps[caps.len() - 1].to_u64();
         let t0 = Instant::now();
-        while osr & OSR_DEBUG == 0 {
+        while !osr_halted(osr) {
             osr = self.osr()?;
             if t0.elapsed() > Duration::from_secs(2) {
                 self.running = true;
@@ -1168,34 +1211,63 @@ impl PeTarget {
     }
 
     fn mcr_set(&mut self, set: u32, clear: u32) -> TResult<()> {
+        // CPU load, not Nexus: a Nexus transaction while halted leaves the
+        // OnCE unusable for the store that follows (OSR comes back without
+        // DEBUG).
         let v = self.r32(c55::MCR)?;
         self.w32(c55::MCR, ((v | set) & !clear) & c55::MCR_W1C_KEEP)
     }
 
-    /// Start the high-voltage operation and wait for it, then end it the way
-    /// NXP's driver does: EHV off first, then the mode bit.
+    /// Start high voltage and wait for DONE while halted.
+    ///
+    /// A tight MCR poll loses the OnCE after a few hundred milliseconds, with
+    /// DONE still clear. Leaving debug to spin resets the part. One load
+    /// every two seconds does neither: at two seconds the erase is still
+    /// running (`MCR` 0x205, OSR 0x209) and a later load sees it finished.
+    /// `0x600` (DONE|PEG, EHV clear) is also the idle value after a reset, so
+    /// a finished operation has to still have EHV set.
     fn c55_run(&mut self, mode: u32, what: &str, timeout: Duration) -> TResult<()> {
         self.mcr_set(c55::MCR_EHV, 0)?;
+        let armed = self.r32(c55::MCR)?;
+        crate::gdb::vlog!("flash {what}: armed MCR={armed:#010x}");
         let t0 = Instant::now();
+        let limit = timeout.min(Duration::from_secs(30));
         let mcr = loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let osr = self.osr()?;
+            if !osr_halted(osr) {
+                return Err(TargetError::Other(format!(
+                    "flash {what}: left debug during the wait (OSR {osr:#05x})"
+                )));
+            }
             let m = self.r32(c55::MCR)?;
-            if m & c55::MCR_DONE != 0 {
+            crate::gdb::vlog!(
+                "flash {what}: MCR={m:#010x} OSR {osr:#05x} at {}ms",
+                t0.elapsed().as_millis()
+            );
+            if m & (c55::MCR_DONE | c55::MCR_PEG | c55::MCR_EHV) == c55::MCR_DONE | c55::MCR_PEG | c55::MCR_EHV {
                 break m;
             }
-            if t0.elapsed() > timeout {
-                return Err(TargetError::Other(format!("flash {what} timed out (MCR={m:#010x})")));
+            if m & c55::MCR_EHV == 0 && m & mode == 0 {
+                return Err(TargetError::Other(format!(
+                    "flash {what}: MCR={m:#010x} is idle, not a finished operation"
+                )));
+            }
+            if t0.elapsed() >= limit {
+                return Err(TargetError::Other(format!("flash {what} not complete (MCR={m:#010x})")));
             }
         };
         self.mcr_set(0, c55::MCR_EHV)?;
         self.mcr_set(0, mode)?;
-        if mcr & c55::MCR_PEG == 0 {
-            return Err(TargetError::Other(format!("flash {what} failed (MCR={mcr:#010x})")));
-        }
         Ok(())
     }
 
     /// Erase every code flash block, as P&E's `EM` does (NXP C55 driver sequence).
     fn erase_code_module(&mut self) -> TResult<()> {
+        // reset() does not re-run the startup script. ECC-init SRAM first so
+        // the lockstep checker is not looking at uninitialised memory for the
+        // several seconds this erase sits in debug.
+        self.mem_init(0x4000_0000, 0x4005_FFFF)?;
         for (r, v) in c55::SEL.into_iter().zip(c55::SEL_CODE) {
             self.w32(r, v)?;
         }
@@ -1206,11 +1278,21 @@ impl PeTarget {
         // Interlock write to the main array, then high voltage.
         self.w32(c55::CODE_START, 0xFFFF_FFFF)?;
         let r = self.c55_run(c55::MCR_ERS, "erase", Duration::from_secs(60));
+        // Clearing the select bits is cleanup. If the erase already failed,
+        // that error is the one to report; a dead core would otherwise hide
+        // it behind the first store that no longer completes.
+        let mut cleanup = Ok(());
         for reg in c55::SEL {
-            self.w32(reg, 0)?;
+            if let Err(e) = self.w32(reg, 0) {
+                cleanup = Err(e);
+                break;
+            }
         }
-        self.w32(c55::ERASE_CFG0, cfg0)?;
-        r
+        if cleanup.is_ok() {
+            cleanup = self.w32(c55::ERASE_CFG0, cfg0);
+        }
+        r?;
+        cleanup
     }
 
     /// Program `data` at `addr` (doubleword aligned, inside one 128-byte
@@ -1240,7 +1322,10 @@ impl PeTarget {
         self.program_finish()
     }
 
-    /// Wait for DONE after EHV, then clear EHV and PGM; PEG says whether it worked.
+    /// Wait for DONE after EHV, then clear EHV and PGM. The program write
+    /// stores MCR = PGM|EHV, so DONE is clear until the page finishes
+    /// (well under a millisecond). The load is one debug-mode read after the
+    /// page has already finished, not the multi-second erase poll.
     fn program_finish(&mut self) -> TResult<()> {
         let t0 = Instant::now();
         let mcr = loop {
@@ -1264,6 +1349,33 @@ impl PeTarget {
     /// One P&E-style CPU load (address as the FFRA operand).
     fn load_op(addr: u32) -> [Exec; 1] {
         [Exec(E_LWZ, Some(addr))]
+    }
+
+    /// Unlock SWT and write P&E's `SWT_CR` value in one instruction stream.
+    /// Separate `w32` calls put a USB round trip between the two keys, so the
+    /// unlock expires and `SWT_CR` stays at its reset value.
+    fn disable_swt(&mut self) -> TResult<()> {
+        let before = self.r32(c55::SWT_CR)?;
+        let mut ops = Vec::new();
+        let mut store = |addr: u32, v: u32, reload: bool| {
+            if reload {
+                ops.push(Exec(e_ori(SCRATCH), Some(addr)));
+            }
+            ops.push(Exec(e_ori(DATA), Some(v)));
+            ops.push(Exec(E_STW, None));
+        };
+        store(c55::SWT_SR, 0xC520, true);
+        store(c55::SWT_SR, 0xD928, false);
+        store(c55::SWT_CR, 0xFF00_000A, true);
+        self.exec(&ops, false)?;
+        let after = self.r32(c55::SWT_CR)?;
+        crate::gdb::vlog!("SWT_CR {before:#010x} -> {after:#010x}");
+        if after != 0xFF00_000A {
+            return Err(TargetError::Other(format!(
+                "watchdog did not disable (SWT_CR {before:#010x} -> {after:#010x})"
+            )));
+        }
+        Ok(())
     }
 
     /// What P&E's `vFlashDone` does: reset, verify, and if anything differs
@@ -1294,10 +1406,11 @@ impl PeTarget {
         println!(" ");
         println!("Done.");
         // Watchdog off, read errors cleared, code blocks unlocked (P&E's set-up,
-        // done when it loads its algorithm, before verifying).
-        self.w32(c55::SWT_SR, 0xC520)?;
-        self.w32(c55::SWT_SR, 0xD928)?;
-        self.w32(c55::SWT_CR, 0xFF00_000A)?;
+        // done when it loads its algorithm, before verifying). The two unlock
+        // writes have to be consecutive bus stores: a USB gap between them
+        // lets the soft-lock close again, the CR write is ignored, and the
+        // still-running SWT resets the part mid-erase.
+        self.disable_swt()?;
         self.w32(c55::MCR, c55::MCR_CLEAR_RWE)?;
         for (r, v) in c55::LOCK.into_iter().zip(c55::LOCKS) {
             self.w32(r, v)?;
@@ -1385,7 +1498,7 @@ impl PeTarget {
                 dr32(OCR_RUNNING),
             ])?;
             let t0 = Instant::now();
-            while self.osr()? & OSR_DEBUG == 0 {
+            while !osr_halted(self.osr()?) {
                 if t0.elapsed() > Duration::from_secs(2) {
                     return Err(TargetError::Other("meminit loop did not stop".into()));
                 }
@@ -1446,6 +1559,23 @@ mod tests {
         let bits = tdo_bits(&[(false, false); 12], &[[0x90, 0x07]]);
         let v: u32 = bits[..10].iter().enumerate().map(|(i, &b)| (b as u32) << i).sum();
         assert_eq!(v, 0x209);
+    }
+
+    #[test]
+    fn stuck_tdo_is_not_a_halt() {
+        assert!(osr_halted(0x209));
+        assert!(osr_halted(0x209 | OSR_ERR));
+        assert!(!osr_halted(OSR_STUCK));
+        assert!(!osr_halted(0));
+        assert!(!osr_halted(0x201));
+        assert!(!osr_halted(0x03A));
+        // After RESET the part answers with wait (FIXED_ONE|WAIT|MCLK), not
+        // debug. That status is live and needs another OCR write.
+        assert!(osr_needs_debug_request(0x205));
+        assert!(osr_needs_debug_request(0x201));
+        assert!(!osr_needs_debug_request(0x209));
+        assert!(!osr_needs_debug_request(OSR_STUCK));
+        assert!(!osr_needs_debug_request(0));
     }
 
     #[test]
