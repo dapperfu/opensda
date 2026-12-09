@@ -571,10 +571,13 @@ fn usage_errors_exit_2() {
     assert_eq!(opensda(&["frobnicate"]).status.code(), Some(2));
     assert_eq!(opensda(&["verify"]).status.code(), Some(2));
     assert_eq!(opensda(&["erase", "0x1000"]).status.code(), Some(2));
+    assert_eq!(opensda(&["reset", "app.hex"]).status.code(), Some(2));
+    assert_eq!(opensda(&["reset", "--no-reset"]).status.code(), Some(2));
     for (cmd, usage) in [
         ("flash", "opensda flash [OPTIONS] <FILE.hex>"),
         ("verify", "opensda verify [OPTIONS] <FILE.hex>"),
         ("erase", "opensda erase [OPTIONS] [RANGE...]"),
+        ("reset", "opensda reset [OPTIONS]"),
     ] {
         let help = opensda(&["help", cmd]);
         assert!(help.status.success());
@@ -773,4 +776,58 @@ fn a_server_that_never_answers_fails_fast() {
     assert!(stderr.contains("did not answer within 1s"), "{stderr}");
     assert!(t0.elapsed() < Duration::from_secs(3));
     t.join().unwrap();
+}
+
+#[test]
+fn reset_command_resets_and_detaches_on_a_pe_style_server() {
+    let (addr, h) = start(pe());
+    let out = opensda(&["reset", "-s", &addr]);
+    let stderr = stderr_of(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("Command Executed successfully: reset"), "{stderr}");
+    let s = h.join().unwrap();
+    assert_eq!(s.monitor, vec!["reset"]);
+    assert!(s.detached);
+    // Nothing but the reset: no flash or memory traffic.
+    assert!(s.erases.is_empty() && s.mem.is_empty() && !s.flash_done);
+}
+
+#[test]
+fn reset_halt_leaves_the_target_halted() {
+    let (addr, h) = start(pe());
+    let out = opensda(&["reset", "--halt", "-s", &addr, "--reset-cmd", "_reset"]);
+    let stderr = stderr_of(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("Target left halted"), "{stderr}");
+    let s = h.join().unwrap();
+    assert_eq!(s.monitor, vec!["_reset"]);
+    assert!(!s.detached, "D would let the target run");
+}
+
+#[test]
+fn reset_command_fails_on_an_unrecognized_monitor_command() {
+    let (addr, h) = start(pe());
+    let out = opensda(&["reset", "-s", &addr, "--reset-cmd", "rset"]);
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        !stderr.contains("succeeded, but")
+            && stderr.contains("monitor rset failed: Unrecognized Command: rset"),
+        "{stderr}"
+    );
+    let s = h.join().unwrap();
+    assert_eq!(s.monitor, vec!["rset"]);
+    assert!(!s.detached);
+}
+
+#[test]
+fn reset_command_works_with_console_output_and_ok() {
+    let (addr, h) = start(Config::default());
+    let out = opensda(&["reset", "-s", &addr]);
+    let stderr = stderr_of(&out);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("Reset target (monitor reset)"), "{stderr}");
+    let s = h.join().unwrap();
+    assert_eq!(s.monitor, vec!["reset"]);
+    assert!(s.detached);
 }
