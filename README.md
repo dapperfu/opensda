@@ -129,12 +129,14 @@ That one command does the whole job:
    written directly.
 4. It resets the target (`monitor reset`) and detaches, so your application runs.
 
-The same client also checks and erases:
+The same client also checks, erases and resets:
 
 ```bash
 target/release/opensda flash --verify app.hex   # read the flash back afterwards and compare
 target/release/opensda verify app.hex           # compare only; writes nothing
 target/release/opensda erase                    # erase all of code flash
+target/release/opensda reset                    # reset the target and let it run
+target/release/opensda reset --halt             # reset and leave it halted at the reset vector
 ```
 
 Useful options (`opensda help flash` lists them all):
