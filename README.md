@@ -76,8 +76,13 @@ This builds both programs into `target/release/`: the server
 make deb
 ```
 
+The file is named `target/opensda-git<commit date>.<12-char hash>[.dirty].deb`, for
+example `target/opensda-git20261208.fa4c65502927.dirty.deb`; `.dirty` means the
+working tree had uncommitted changes. The package version inside is
+`<crate version>~git<date>.<hash>[.dirty]`, so `dpkg -l opensda` shows which build is installed.
+
 ```bash
-sudo dpkg -i target/opensda_*.deb
+sudo dpkg -i target/opensda-git*.deb
 ```
 
 The package installs both programs in `/opt/e200-toolchain/bin` and a udev rule

@@ -2,9 +2,19 @@
 # Build the Debian package from the release binaries. Run through `make deb`.
 #
 # Usage: packaging/build-deb.sh
+#
+# Output: target/opensda-git<YYYYMMDD>.<12-char hash>[.dirty].deb
+#   <YYYYMMDD> and <hash> are the date and abbreviated hash of HEAD; `.dirty`
+#   is added only when `git status --porcelain` is not empty. No crate version
+#   and no architecture are in the file name, for example
+#   target/opensda-git20261208.fa4c65502927.dirty.deb
+#   The control file Version is <crate version>~git<date>.<hash>[.dirty] so
+#   dpkg can track it (it must start with a digit).
+#   With DEB_VERSION set the file is target/opensda-<DEB_VERSION>.deb.
+#
 # Environment:
 #   DEB_PREFIX      install directory (default /opt/e200-toolchain)
-#   DEB_VERSION     package version (default <crate version>~git<date>.<commit>[.dirty])
+#   DEB_VERSION     package version (default <crate version>~git<date>.<hash12>[.dirty])
 #   DEB_MAINTAINER  Maintainer field (default <user> <user@host>)
 #
 # Contents:
@@ -21,15 +31,19 @@ cd "$ROOT"
 
 PREFIX=${DEB_PREFIX:-/opt/e200-toolchain}
 ARCH=$(dpkg --print-architecture)
+STAMP=
+if stamp=$(git log -1 --format=%cd.%h --abbrev=12 --date=format:%Y%m%d 2>/dev/null); then
+    STAMP="git$stamp"
+    [ -z "$(git status --porcelain 2>/dev/null)" ] || STAMP="$STAMP.dirty"
+fi
 if [ -z "${DEB_VERSION:-}" ]; then
     DEB_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/opensda-server/Cargo.toml)
-    if stamp=$(git log -1 --format=%cd.%h --date=format:%Y%m%d 2>/dev/null); then
-        DEB_VERSION="$DEB_VERSION~git$stamp"
-        [ -z "$(git status --porcelain 2>/dev/null)" ] || DEB_VERSION="$DEB_VERSION.dirty"
-    fi
+    [ -z "$STAMP" ] || DEB_VERSION="$DEB_VERSION~$STAMP"
+    DEB="target/opensda-${STAMP:-$DEB_VERSION}.deb"
+else
+    DEB="target/opensda-$DEB_VERSION.deb"
 fi
 MAINTAINER=${DEB_MAINTAINER:-$(id -un) <$(id -un)@$(hostname)>}
-DEB="target/opensda_${DEB_VERSION}_$ARCH.deb"
 
 mkdir -p target/deb
 STAGE=$(mktemp -d target/deb/opensda.XXXXXX)
