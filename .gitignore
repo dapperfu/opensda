@@ -1,3 +1,4 @@
 /target
 *.log
 /captures
+/.claude
