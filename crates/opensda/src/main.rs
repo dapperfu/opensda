@@ -1,7 +1,8 @@
 //! `opensda` — command-line client for the OpenSDA GDB server.
 //!
-//! `opensda flash app.hex`, `opensda verify app.hex` and `opensda erase`
-//! program, check and erase a target through a GDB server
+//! `opensda flash app.hex`, `opensda verify app.hex`, `opensda erase` and
+//! `opensda reset` program, check, erase and reset a target through a GDB
+//! server
 //! (`opensda-server`, or P&E's `pegdbserver_power_console`), so no GDB is
 //! needed. It
 //! uses a server already listening on the port, or starts one and stops it
@@ -34,6 +35,7 @@ Commands:
   flash <FILE.hex>   Program an Intel HEX image into the target
   verify <FILE.hex>  Compare target memory with an Intel HEX image
   erase [RANGE...]   Erase flash (default: the largest flash region)
+  reset              Reset the target and let it run (or --halt)
   help [COMMAND]     Show help for a command
 
 Run 'opensda help <COMMAND>' for its options.";
@@ -78,6 +80,17 @@ Options:
       --full-check          Without qCRC, read back every byte instead of
                             64 sampled pages (slow: ~16 min for 2.4 MiB on P&E)";
 
+const RESET_HELP: &str = "\
+Usage: opensda reset [OPTIONS]
+
+Resets the target with the monitor command from --reset-cmd (default:
+reset) and detaches, so the application starts running. Fails if the
+server rejects the command or has no monitor commands.
+
+Options:
+      --halt                Leave the target halted at the reset vector: reset,
+                            then close the connection without detaching";
+
 const SERVER_HELP: &str = "\
 If no server address is given, a server already listening on --port is used;
 otherwise one is started (opensda-server -startserver -singlesession
@@ -102,6 +115,7 @@ fn help(cmd: &str) -> Option<String> {
         "flash" => FLASH_HELP,
         "verify" => VERIFY_HELP,
         "erase" => ERASE_HELP,
+        "reset" => RESET_HELP,
         _ => return None,
     };
     Some(format!("{text}\n\n{SERVER_HELP}"))
@@ -112,6 +126,7 @@ enum Cmd {
     Flash { file: PathBuf, verify: bool },
     Verify { file: PathBuf },
     Erase { ranges: Vec<erase::Range>, full_check: bool },
+    Reset { halt: bool },
 }
 
 impl Cmd {
@@ -120,6 +135,7 @@ impl Cmd {
             Cmd::Flash { .. } => "flash",
             Cmd::Verify { .. } => "verify",
             Cmd::Erase { .. } => "erase",
+            Cmd::Reset { .. } => "reset",
         }
     }
 }
@@ -157,6 +173,7 @@ fn parse_args(
     let mut server_args = Vec::new();
     let mut verify = false;
     let mut full_check = false;
+    let mut halt = false;
     let mut no_reset = false;
     let mut reset_cmd = "reset".to_string();
     let mut timeout = Duration::from_secs(120);
@@ -207,6 +224,10 @@ fn parse_args(
             }
             "--verify" if cmd == "flash" => verify = true,
             "--full-check" if cmd == "erase" => full_check = true,
+            "--halt" if cmd == "reset" => halt = true,
+            "--no-reset" if cmd == "reset" => {
+                return Err("--no-reset does not apply to reset; use --halt to stay halted".into())
+            }
             "--no-reset" => no_reset = true,
             "--reset-cmd" => reset_cmd = value("a command")?,
             "--timeout" => {
@@ -224,7 +245,7 @@ fn parse_args(
         if inline.is_some()
             && matches!(
                 name,
-                "--verify" | "--full-check" | "--no-reset" | "--verbose" | "--help"
+                "--verify" | "--full-check" | "--halt" | "--no-reset" | "--verbose" | "--help"
             )
         {
             return Err(format!("{name} takes no value"));
@@ -254,6 +275,12 @@ fn parse_args(
                 .collect::<Result<_, _>>()?,
             full_check,
         },
+        "reset" => {
+            if let Some(extra) = positional.first() {
+                return Err(format!("unexpected argument '{extra}'"));
+            }
+            Cmd::Reset { halt }
+        }
         other => return Err(format!("unknown command '{other}'")),
     };
     if server.is_some() && start_opts_given {
@@ -303,7 +330,7 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Some(cmd @ ("flash" | "verify" | "erase")) => {
+        Some(cmd @ ("flash" | "verify" | "erase" | "reset")) => {
             let help = help(cmd).unwrap_or_default();
             match parse_args(cmd, &args[1..], &|k| std::env::var(k).ok()) {
                 Ok(None) => {
@@ -359,7 +386,7 @@ fn run(a: &Args) -> Result<(), Box<dyn Error>> {
     // Read and check the image before touching the target.
     let image = match &a.cmd {
         Cmd::Flash { file, .. } | Cmd::Verify { file } => Some(load_image(file)?),
-        Cmd::Erase { .. } => None,
+        Cmd::Erase { .. } | Cmd::Reset { .. } => None,
     };
 
     let (mut client, mut server) = match &a.server {
@@ -390,6 +417,19 @@ fn run(a: &Args) -> Result<(), Box<dyn Error>> {
                     verbose: a.verbose,
                 },
             )?,
+            (Cmd::Reset { halt }, _) => {
+                // parse_args never leaves reset without a command.
+                let cmd = a.reset_cmd.as_deref().unwrap_or("reset");
+                if !flash::reset(&mut client, cmd)? {
+                    return Err("the server does not support monitor commands; target not reset".into());
+                }
+                if *halt {
+                    eprintln!("Target left halted");
+                } else {
+                    client.detach()?;
+                }
+                return Ok(());
+            }
             _ => unreachable!("the image is loaded for flash and verify"),
         }
         flash::finish(&mut client, a.reset_cmd.as_deref())
@@ -653,6 +693,26 @@ mod tests {
                 full_check: true
             }
         );
+    }
+
+    #[test]
+    fn reset_command() {
+        let a = parse("reset", &[]).unwrap().unwrap();
+        assert_eq!(a.cmd, Cmd::Reset { halt: false });
+        assert_eq!(a.reset_cmd.as_deref(), Some("reset"));
+        let a = parse("reset", &["--halt", "--reset-cmd", "reset run", "-s", "h:1"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(a.cmd, Cmd::Reset { halt: true });
+        assert_eq!(a.reset_cmd.as_deref(), Some("reset run"));
+        assert_eq!(a.server.as_deref(), Some("h:1"));
+        assert!(parse("reset", &["-h"]).unwrap().is_none());
+        assert!(parse("reset", &["app.hex"]).unwrap_err().contains("unexpected"));
+        assert!(parse("reset", &["--no-reset"]).unwrap_err().contains("--halt"));
+        assert!(parse("reset", &["--halt=1"]).unwrap_err().contains("no value"));
+        assert!(parse("reset", &["--verify"]).unwrap_err().contains("unknown"));
+        assert!(parse("flash", &["--halt", "a.hex"]).unwrap_err().contains("unknown"));
+        assert!(help("reset").unwrap().contains("opensda reset [OPTIONS]"));
     }
 
     #[test]

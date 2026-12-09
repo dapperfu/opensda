@@ -384,23 +384,29 @@ pub fn finish(client: &mut Client, reset_cmd: Option<&str>) -> Result<()> {
         eprintln!("Target left halted");
         return Ok(());
     };
-    match client.monitor(cmd)? {
-        Some(out) => {
-            let out = out.trim();
-            if monitor_failed(out) {
-                return Err(format!("monitor {cmd} failed: {out}").into());
-            }
-            if !out.is_empty() {
-                eprintln!("{out}");
-            }
-            eprintln!("Reset target (monitor {cmd})");
-        }
-        None => {
-            eprintln!("warning: the server does not support monitor commands; target not reset")
-        }
+    if !reset(client, cmd)? {
+        eprintln!("warning: the server does not support monitor commands; target not reset");
     }
     client.detach()?;
     Ok(())
+}
+
+/// Reset the target with the monitor command `cmd`. P&E's `reset` leaves
+/// the core halted at the reset vector; detaching afterwards lets it run.
+/// `Ok(false)` means the server has no monitor commands.
+pub fn reset(client: &mut Client, cmd: &str) -> Result<bool> {
+    let Some(out) = client.monitor(cmd)? else {
+        return Ok(false);
+    };
+    let out = out.trim();
+    if monitor_failed(out) {
+        return Err(format!("monitor {cmd} failed: {out}").into());
+    }
+    if !out.is_empty() {
+        eprintln!("{out}");
+    }
+    eprintln!("Reset target (monitor {cmd})");
+    Ok(true)
 }
 
 /// Servers report monitor failures as console text, not as error replies:
