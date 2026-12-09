@@ -189,7 +189,7 @@ Technical details:
 - Generation method: AI-assisted pair programming
 - Code style: project style
 - Dependencies: none
-- Tokens: 1200
+- Tokens: 1.2k
 EOF
 ```
 
@@ -220,7 +220,7 @@ Replace every `{{...}}` placeholder before committing. SHALL NOT leave a placeho
 - **IDE:** `Cursor` plus the Cursor version when known
 - **Code style:** the language-specific style guide in use
 - **Dependencies:** the key dependencies touched or required
-- **Tokens:** an integer estimate of tokens used for the changes
+- **Tokens:** an estimate of tokens used for the changes, written with an SI prefix: `10k`, `4.4k`, `1.2M`. SHALL NOT write a bare integer or use thousands separators (not `10000` or `4,400`)
 
 Prompt, context, justification, model, IDE, generation method, code style, dependencies, and token estimate SHALL remain even when a `Requirements:` section is added.
 
