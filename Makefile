@@ -3,7 +3,8 @@
 #   make            build server and client
 #   make server     the GDB server  (opensda-server)
 #   make client     the flash client (opensda)
-#   make deb        Debian package of both, installed under /opt/e200-toolchain
+#   make deb        Debian package of both, installed under /opt/e200-toolchain,
+#                   as target/opensda-git<date>.<hash12>[.dirty].deb
 #   make PROFILE=debug ...   unoptimised build
 
 CARGO   ?= cargo
