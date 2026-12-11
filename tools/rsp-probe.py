@@ -3,8 +3,8 @@
 
     tools/rsp-probe.py [--host H] PORT SCRIPT [OUT]
 
-Runs the same packet sequence against any GDB server so two servers (P&E's and
-ours) can be compared with a plain `diff`. SCRIPT has one step per line:
+Runs the same packet sequence against any GDB server so two servers can be
+compared with a plain `diff`. SCRIPT has one step per line:
 
     qSupported:multiprocess+    send this packet, record the reply
     monitor help                send qRcmd with hex-encoded text, collect O output
