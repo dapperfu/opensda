@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Capture the USB traffic of P&E's original pegdbserver_power_console while GDB
-# exercises every debug operation, so the OpenSDA firmware command set can be
-# mapped into crates/opensda-server/src/usb/pemicro.rs.
+# Capture OpenSDA USB traffic while a host GDB server and GDB exercise every
+# debug operation, so the firmware command set can be mapped into
+# crates/opensda-server/src/usb/pemicro.rs.
 #
 # Usage: tools/capture-pe-session.sh [app.elf]
 #   With an ELF, the run also programs flash, sets a breakpoint on main and runs to it.
 #
 # Environment overrides:
-#   PE_SERVER  path to P&E's pegdbserver_power_console
+#   PE_SERVER  path to the host GDB server binary to wrap with the shim
 #   PE_GDB     path to powerpc-eabivle-gdb
 #   PE_DEVICE  device name (default MPC5744P);  PE_PORT  probe port (default USB1)
 #
@@ -23,7 +23,7 @@ PE_PORT=${PE_PORT:-USB1}
 PORT=7224
 ELF=${1:-}
 
-[ -x "$PE_SERVER" ] || { echo "P&E server not found: $PE_SERVER" >&2; exit 1; }
+[ -x "$PE_SERVER" ] || { echo "server not found: $PE_SERVER" >&2; exit 1; }
 [ -x "$PE_GDB" ] || { echo "GDB not found: $PE_GDB (set PE_GDB)" >&2; exit 1; }
 
 cargo build --release --manifest-path "$ROOT/Cargo.toml" -p pe-usbshim
