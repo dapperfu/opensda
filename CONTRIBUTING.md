@@ -10,13 +10,13 @@ stay-at-home dad. The work gets done in the gaps of the day.
 
 The entire hardware lab is one board:
 
-- **DEVKIT-MPC5744P** (about $100), with its on-board P&E OpenSDA probe.
+- **DEVKIT-MPC5744P** (about $100), with its on-board OpenSDA probe.
 
-That's it. There is no second MCU family, no external P&E Multilink, no
+That's it. There is no second MCU family, no external Multilink-style probe, no
 commercial compiler license, and no production codebase to try things against.
 Everything in this repository has been checked against that one board, running
 small example programs, or not checked on hardware at all
-([docs/parity.md](docs/parity.md) says exactly what was compared).
+([docs/parity.md](docs/parity.md) says exactly what was verified).
 
 So the most valuable thing you can bring is not code. It's **the hardware and
 toolchains you already have**.
@@ -43,8 +43,8 @@ Things worth trying:
   [README](README.md) first: programming erases the whole code flash.
 - Connecting GDB, halting, stepping, setting breakpoints, reading registers and memory.
 - Using the arguments from your existing Eclipse / S32DS launch configuration.
-  `opensda-server` accepts the same flags as P&E's `pegdbserver_power_console`,
-  so a flag that has to be changed is a bug worth reporting.
+  `opensda-server` accepts those flags as they are, so a flag that has to be
+  changed is a bug worth reporting.
 - Images that are large, use unusual memory regions, or touch flash blocks a
   small demo never reaches.
 
@@ -53,8 +53,8 @@ At the moment the only setup known to work is GCC example programs on one board.
 
 ## Test on your own dev boards
 
-The same goes for hardware. If you own a board with a P&E OpenSDA probe, plug
-it in and try it, even if it's another DEVKIT-MPC5744P. Board revisions, probe
+The same goes for hardware. If you own a board with an OpenSDA probe, plug it
+in and try it, even if it's another DEVKIT-MPC5744P. Board revisions, probe
 firmware versions, host operating systems and USB controllers all vary, and
 only one combination has been seen so far.
 
@@ -65,7 +65,7 @@ This is where the project is most likely to be wrong.
 Support for the debug port, the memory map and the flash controller was written
 from the reference manuals and application notes listed in
 [docs/references.md](docs/references.md). The device table and reset scripts
-for other parts were generated from P&E's device files. On the MPC5744P all of
+for other parts were generated from vendored device files. On the MPC5744P all of
 that can be checked against real silicon. On every other part it is an
 interpretation of a document or an untested table entry, and nothing has
 confirmed it is correct.
@@ -92,17 +92,15 @@ Open a GitHub issue and include as much of this as you can:
 Please don't attach proprietary firmware. A description of the image (size,
 sections, entry point, `readelf -lS` output) is usually enough.
 
-### Comparisons and USB captures
+### Hardware checks and USB captures
 
-The P&E protocol was learned by watching the original tool talk to a real
-board, and only one board has been watched. If you have P&E's server installed
-(it comes with S32 Design Studio), two scripts do the work for you:
+The OpenSDA wire protocol was learned by watching host tools talk to a real
+board, and only one board has been watched. Two scripts help extend that:
 
-- [tools/parity/run.sh](tools/parity/run.sh) runs the same GDB sessions against
-  P&E's server and ours and diffs the results. It expects a DEVKIT-MPC5744P.
-- [tools/capture-pe-session.sh](tools/capture-pe-session.sh) records P&E's USB
-  traffic through the shim, without root and without patching P&E's binaries.
-  Set `PE_DEVICE` for another part.
+- [tools/parity/run.sh](tools/parity/run.sh) runs scripted GDB sessions against
+  `opensda-server` on a DEVKIT-MPC5744P and checks console, RSP and GDB output.
+- [tools/capture-pe-session.sh](tools/capture-pe-session.sh) records OpenSDA USB
+  traffic through the shim, without root. Set `PE_DEVICE` for another part.
 
 A capture from a part other than the MPC5744P is something this project cannot
 produce on its own.
@@ -121,9 +119,9 @@ Patches are welcome too. A few things to know first:
 - Corrections to [docs/references.md](docs/references.md) are valuable. If a
   fact marked as a guess is right or wrong on your part, say so and cite the
   document and section.
-- Do not contribute P&E code, disassembly of P&E binaries, or anything covered
-  by an NDA. The protocol work here comes from observing USB traffic and tool
-  behaviour, and it needs to stay that way.
+- Do not contribute proprietary vendor code, disassembly of proprietary
+  binaries, or anything covered by an NDA. The protocol work here comes from
+  observing USB traffic and tool behaviour, and it needs to stay that way.
 
 Build and test with:
 
