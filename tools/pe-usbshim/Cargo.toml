@@ -2,7 +2,7 @@
 name = "pe-usbshim"
 version = "0.1.0"
 edition = "2021"
-description = "libusb-0.1 drop-in shim that logs (MITM) or emulates P&E OpenSDA USB traffic for protocol analysis"
+description = "libusb-0.1 drop-in shim that logs (MITM) or emulates OpenSDA USB traffic for protocol analysis"
 license = "MIT"
 publish = false
 
