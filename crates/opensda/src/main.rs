@@ -1,12 +1,9 @@
 //! `opensda` — command-line client for the OpenSDA GDB server.
 //!
 //! `opensda flash app.hex`, `opensda verify app.hex`, `opensda erase` and
-//! `opensda reset` program, check, erase and reset a target through a GDB
-//! server
-//! (`opensda-server`, or P&E's `pegdbserver_power_console`), so no GDB is
-//! needed. It
-//! uses a server already listening on the port, or starts one and stops it
-//! afterwards.
+//! `opensda reset` program, check, erase and reset a target through
+//! `opensda-server`, so no GDB is needed. It uses a server already listening
+//! on the port, or starts one and stops it afterwards.
 
 mod erase;
 mod flash;
@@ -48,8 +45,8 @@ regions are sent with vFlashErase/vFlashWrite and committed with
 vFlashDone; RAM gets plain writes. Afterwards the target is reset and
 left running.
 
-P&E's server (and ours) erase the whole flash module at vFlashDone, not
-only the blocks the image touches, so anything else in that flash is lost.
+opensda-server erases the whole flash module at vFlashDone, not only the
+blocks the image touches, so anything else in that flash is lost.
 
 Options:
       --verify              Compare target memory with the image after writing";
@@ -58,9 +55,9 @@ const VERIFY_HELP: &str = "\
 Usage: opensda verify [OPTIONS] <FILE.hex>
 
 Compares target memory with FILE.hex without writing anything, using the
-server's qCRC checksums when it has them and reading memory back otherwise
-(P&E's server has no qCRC and reads about 2.5 KiB/s). Afterwards the target
-is reset and left running. Exits 1 at the first difference.";
+server's qCRC checksums when it has them and reading memory back otherwise.
+Afterwards the target is reset and left running. Exits 1 at the first
+difference.";
 
 const ERASE_HELP: &str = "\
 Usage: opensda erase [OPTIONS] [RANGE...]
@@ -71,14 +68,14 @@ RANGE, the largest flash region in the server's memory map is erased (the
 code flash on MPC57xx; UTEST and data flash are left alone). Afterwards the
 target is reset.
 
-Besides the erase request, the range is written with 0xFF: servers that
-defer erasing (P&E's and ours) otherwise erase nothing. They erase the whole
-flash module whenever any of the range is not blank, which can take about
-100 s for the MPC5744P code flash.
+Besides the erase request, the range is written with 0xFF: opensda-server
+defers erasing otherwise and would erase nothing. It erases the whole flash
+module whenever any of the range is not blank, which can take about 100 s
+for the MPC5744P code flash.
 
 Options:
       --full-check          Without qCRC, read back every byte instead of
-                            64 sampled pages (slow: ~16 min for 2.4 MiB on P&E)";
+                            64 sampled pages (slow for large flash)";
 
 const RESET_HELP: &str = "\
 Usage: opensda reset [OPTIONS]
