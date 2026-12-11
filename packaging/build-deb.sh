@@ -66,9 +66,9 @@ Installed-Size: $(du -sk --exclude=DEBIAN "$STAGE" | cut -f1)
 Depends: libc6, libgcc-s1
 Section: devel
 Priority: optional
-Description: GDB server and flash client for P&E OpenSDA probes
+Description: GDB server and flash client for OpenSDA probes
  opensda-server is a GDB server for NXP Power Architecture MCUs (e200
- cores, VLE) behind a P&E OpenSDA probe, such as the DEVKIT-MPC5744P.
+ cores, VLE) behind an OpenSDA probe, such as the DEVKIT-MPC5744P.
  opensda programs, verifies and erases Intel HEX images through it.
  Installed in $PREFIX; the tools are in $PREFIX/bin.
  A udev rule lets plugdev members and the console user open the probe.
