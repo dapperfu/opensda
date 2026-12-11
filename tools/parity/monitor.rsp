@@ -1,5 +1,5 @@
-# monitor commands P&E accepts and rejects. `monitor go` (blocks until a
-# breakpoint) and bare `monitor preserve` (crashes P&E's session) are left out.
+# monitor commands opensda-server accepts and rejects. `monitor go` (blocks until
+# a breakpoint) and bare `monitor preserve` are left out.
 qSupported:multiprocess+
 ?
 monitor step
