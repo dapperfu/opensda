@@ -1,18 +1,14 @@
 # opensda
 
-A from-scratch, pure-Rust replacement for P&E's `pegdbserver_power_console`, the
-GDB server you use to debug NXP Power Architecture MCUs (e200 cores, VLE code)
-through a P&E OpenSDA probe. The first target is the DEVKIT-MPC5744P.
-
-P&E's server is a closed x86 binary. It's tied to old libusb-0.1 and to the
-S32 Design Studio install. We want something we can read, build and fix ourselves.
+A from-scratch, pure-Rust GDB server and flash client for NXP Power Architecture
+MCUs (e200 cores, VLE code) over on-board OpenSDA probes. The first target is
+the DEVKIT-MPC5744P.
 
 > **Status: works on a DEVKIT-MPC5744P.** Debugging, loading to RAM and
-> programming code flash all match P&E's v6.51 server, checked side by side on
-> the board with the example programs (see [`docs/parity.md`](docs/parity.md)).
-> It is also much faster: start-up and reset ~20x, memory transfers ~10x,
-> stepping ~2.6x, flash loads ~1.6x. Flash programming is implemented for the
-> MPC5744P only.
+> programming code flash are verified on the board with the example programs
+> (see [`docs/parity.md`](docs/parity.md)). Start-up and reset are fast; memory
+> transfers, stepping and flash loads are competitive. Flash programming is
+> implemented for the MPC5744P only.
 
 ## What's here
 
@@ -20,20 +16,20 @@ S32 Design Studio install. We want something we can read, build and fix ourselve
 crates/opensda-server/  the GDB server
 crates/opensda/         a flash client: programs, verifies and erases Intel HEX images through the server
 packaging/              the Debian package: build script, udev rule (`make deb`)
-tools/pe-usbshim/       a libusb-0.1 stand-in for sniffing or faking P&E USB traffic
+tools/pe-usbshim/       a libusb-0.1 stand-in for sniffing or faking OpenSDA USB traffic
 tools/rsp-probe.py      replays a scripted GDB session against any server, writes a transcript
 tools/rsp-mitm.py       logs a live GDB <-> server session
-tools/bench.py          times GDB operations against any server
-tools/parity/           compares our server with P&E's on real hardware (run.sh)
-tools/gen-devices.py    regenerates the device table from P&E's device files
-docs/parity.md          what was compared, the decoded protocol, known differences
+tools/bench.py          times GDB operations against a running server
+tools/parity/           hardware verification of the server (run.sh)
+tools/gen-devices.py    regenerates the device table from vendored device files
+docs/parity.md          protocol, verification checks, and design notes
 docs/references.md      specs, app notes and what we've worked out about the protocol
 ```
 
 ### opensda-server
 
-The GDB server. It accepts the same flags as P&E's server, so the arguments
-from an existing Eclipse/S32DS launch config work as they are:
+The GDB server. It accepts the same flags as an existing Eclipse/S32DS launch
+config, so those arguments work as they are:
 
 ```bash
 opensda-server -device=MPC5744P -startserver -singlesession \
@@ -48,10 +44,9 @@ powerpc-eabivle-gdb app.elf -ex "target remote :7224"
 
 ### pe-usbshim
 
-This is how we work out the protocol. P&E's libraries look for
+This is how we work out the protocol. Some host tools look for
 `libp64-0.1.so.4` before the system libusb. If you build the shim under that name
-and put it on `LD_LIBRARY_PATH`, it sees every USB transfer. You don't need root
-and you don't need to patch the P&E binaries.
+and put it on `LD_LIBRARY_PATH`, it sees every USB transfer. You don't need root.
 
 - `PEUSB_MODE=mitm` (the default) passes traffic through to the real libusb and logs it.
 - `PEUSB_MODE=emulate` pretends to be a probe and answers from a script file.
@@ -99,8 +94,7 @@ You can program an image in two ways:
 - **The `opensda` client.** One command, no GDB needed. It starts the server for you.
 - **GDB connected to the server.** This is what an IDE does, and it works with any image GDB can read.
 
-Either way, the server does the actual programming, in the same way P&E's
-server does. Before you flash, know this:
+Either way, the server does the actual programming. Before you flash, know this:
 
 - **Programming erases the whole code flash**, 0x00F98000-0x011FFFFF, and then
   writes the image. Anything else in code flash is lost, not just the blocks
@@ -109,7 +103,7 @@ server does. Before you flash, know this:
   checks first and prints `Application verified in memory. No need to reprogram.`
 - **Flash programming is implemented for the MPC5744P only.**
 - **Only one server can hold the probe at a time.** Stop any IDE debug session
-  or other server (ours or P&E's) first.
+  or other opensda-server instance first.
 
 ### With the opensda client
 
@@ -147,7 +141,7 @@ Useful options (`opensda help flash` lists them all):
 | `-s, --server HOST:PORT` | Use a server that is already running, for example one your IDE started; never start one |
 | `-p, --port PORT` | Port of the local server; default 7224 |
 | `--server-arg=-port=USB2` | Pass an extra flag to the server it starts (repeatable), for example to pick a probe |
-| `--server-bin PATH` | Start a different server (or set `OPENSDA_SERVER`), for example P&E's |
+| `--server-bin PATH` | Start a different server binary (or set `OPENSDA_SERVER`) |
 | `--no-reset` | Leave the target halted instead of resetting it |
 | `-v, --verbose` | Show the GDB packets and the server's output |
 
@@ -160,11 +154,6 @@ powerpc-eabivle-objcopy -O ihex app.elf app.hex
 ```bash
 objcopy -I srec -O ihex app.s19 app.hex
 ```
-
-The client works with P&E's server too: pass `--server-bin` with the path to
-P&E's `pegdbserver_power_console`. S32DS installs that binary without the
-execute bit. P&E's server is slower: it has no `qCRC`, so verifying reads the
-memory back at about 2.5 KiB/s.
 
 ### With GDB and the server
 
@@ -205,31 +194,29 @@ powerpc-eabivle-gdb -batch -nx \
 symlink those names to the i386 `.so.6` libraries and add that directory to
 `LD_LIBRARY_PATH`.
 
-A small application takes about 11 s to erase and program with this server,
-or about 18 s with P&E's.
+A small application takes about 11 s to erase and program.
 
 ## How it works (the short version)
 
-The OpenSDA chip on the board runs P&E's debug firmware. We talk to it over USB
-bulk endpoints using P&E's packet format. We worked that format out ourselves by
-recording P&E's server, because none of it is publicly documented. For Power
-targets the firmware is a raw JTAG bit-pump: the host sends TMS/TDI and gets TDO
-back. Over that we drive the e200z4 OnCE debug port the same way P&E does: halt
-and reset through OCR, and read and write registers and memory by executing one
-instruction at a time through CPUSCR. Steps and breakpoints use the core's own
-debug registers. `docs/parity.md` describes the protocol and how it was checked;
-`docs/references.md` has the background sources.
+The OpenSDA chip on the board runs debug firmware. We talk to it over USB bulk
+endpoints using a packet format we worked out by recording traffic, because none
+of it is publicly documented. For Power targets the firmware is a raw JTAG
+bit-pump: the host sends TMS/TDI and gets TDO back. Over that we drive the
+e200z4 OnCE debug port: halt and reset through OCR, and read and write registers
+and memory by executing one instruction at a time through CPUSCR. Steps and
+breakpoints use the core's own debug registers. `docs/parity.md` describes the
+protocol and how it was checked; `docs/references.md` has the background sources.
 
-### Checking parity
+### Checking verification
 
-With a board on the probe and S32 Design Studio for Power installed:
+With a board on the probe:
 
 ```bash
 cargo build --release
 tools/parity/run.sh          # or a subset: cli handshake core monitor edge gdb
 ```
 
-To benchmark a running server (P&E's or ours) on port 7224:
+To benchmark a running server on port 7224:
 
 ```bash
 tools/bench.py 7224
@@ -239,6 +226,6 @@ tools/bench.py 7224
 
 MIT.
 
-This project isn't affiliated with P&E Microcomputer Systems or NXP. It
-contains no P&E code. The protocol work comes from watching USB traffic and
-studying how the original tool behaves.
+This project isn't affiliated with NXP. It is an independent open-source
+implementation and contains no proprietary vendor code. The protocol work comes
+from watching USB traffic and studying how the original tools behave.
