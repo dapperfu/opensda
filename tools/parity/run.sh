@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Compare opensda-server with P&E's pegdbserver_power_console on real hardware.
+# Hardware verification for opensda-server (and optional dual-server diffs).
 #
 # Usage: tools/parity/run.sh [check...]      (default: cli handshake core monitor edge gdb)
 #   checks: cli handshake core monitor edge gdb ramload flashload
 #
 #   ramload    RAM_ELF=<program linked for SRAM>: GDB `load`, run to `main`, step
 #   flashload  FLASH_ELF=<program linked for flash>: the same into code flash.
-#              Opt-in only: like P&E, a flash load erases the whole code flash.
-#              P&E loads first, so for a real erase/program cycle the board must
-#              not already hold FLASH_ELF.
+#              Opt-in only: a flash load erases the whole code flash.
+#              For a real erase/program cycle the board must not already hold
+#              FLASH_ELF when the first server under test programs it.
 #
 # Each RSP check starts one server on the probe, replays tools/parity/<check>.rsp
 # with tools/rsp-probe.py, stops it, does the same with the other server, then
@@ -17,15 +17,15 @@
 # drives a real powerpc-eabivle-gdb through gdb-session.gdb.
 #
 # Environment:
-#   PE_DIR    P&E's pegdbserver directory (default /usr/local/s32ds-power-linux/pegdbserver)
+#   PE_DIR    S32DS pegdbserver directory (default /usr/local/s32ds-power-linux/pegdbserver)
 #   PE_GDB    powerpc-eabivle-gdb (default: next to PE_DIR)
-#   OURS      our binary (default target/release/opensda-server)
+#   OURS      opensda-server binary (default target/release/opensda-server)
 #   OUT       output directory (default captures/parity-<timestamp>)
-#   PEUSB=1   also record P&E's USB traffic with tools/pe-usbshim (MITM)
+#   PEUSB=1   also record USB traffic with tools/pe-usbshim (MITM)
 #   RAM_ELF, FLASH_ELF  programs for ramload / flashload (need a `main` symbol)
 #
-# Needs a DEVKIT-MPC5744P on the probe. P&E's server is copied to a temporary
-# directory because the S32DS install ships it without the execute bit.
+# Needs a DEVKIT-MPC5744P on the probe. The S32DS server binary is copied to a
+# temporary directory because that install ships it without the execute bit.
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -35,7 +35,7 @@ PE_GDB=${PE_GDB:-$(dirname "$PE_DIR")/powerpc-eabivle-4_9/bin/powerpc-eabivle-gd
 OURS=${OURS:-$ROOT/target/release/opensda-server}
 OUT=${OUT:-$ROOT/captures/parity-$(date +%Y%m%d-%H%M%S)}
 PORT=7300
-# Process names (truncated to 15 characters by the kernel) of P&E's server and ours.
+# Process names (truncated to 15 characters by the kernel) of both servers under test.
 PROCS='pegdbserver_pow|opensda-server'
 CHECKS=("$@")
 [ ${#CHECKS[@]} -eq 0 ] && CHECKS=(cli handshake core monitor edge gdb)
@@ -83,7 +83,7 @@ start() {
     return 1
 }
 
-# stop: P&E needs a moment to print "Target Disconnected." and ignores SIGTERM.
+# stop: the other server needs a moment to print "Target Disconnected." and ignores SIGTERM.
 stop() {
     for _ in $(seq 1 10); do kill -0 $SERVER 2>/dev/null || break; sleep 0.5; done
     kill -9 $SERVER 2>/dev/null
@@ -199,7 +199,7 @@ G
     done
     report "$name (GDB output after load)" "$OUT/$name.pe.after" "$OUT/$name.ours.after"
     report "$name (RSP packets)" "$OUT/$name.pe.packets" "$OUT/$name.ours.packets"
-    # P&E's CRC-16 figures and its .pcp integrity warning are not reproduced.
+    # CRC-16 figures and the .pcp integrity warning are not bit-identical across servers.
     local mask='s/CRC-16=\$[0-9A-F]+/CRC-16=$CRC/; s/File = \$[0-9A-F]+, Device = \$[0-9A-F]+/File = $CRC, Device = $CRC/; s#^Command Line :.*#Command Line :<cmd>#; /^WARNING - Selected .PCP file has been modified/d'
     report "$name (console)" <(norm "$OUT/$name.pe.console" | sed -E "$mask") <(norm "$OUT/$name.ours.console" | sed -E "$mask")
 }
