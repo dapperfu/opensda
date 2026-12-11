@@ -1,9 +1,10 @@
-# References: OpenSDA / P&E protocol, e200z4 OnCE, MPC5744P flash, GDB
+# References: OpenSDA protocol, e200z4 OnCE, MPC5744P flash, GDB
 
 Legend: **[S]** sourced (URL given), **[I]** inferred / recalled from memory of NXP
 documents and not yet checked against the primary PDF — verify before relying on it,
 **[RE]** our own reverse-engineering of `eclipse_icdppcnexus_dll.so`,
-**[HW]** observed on a DEVKIT-MPC5744P by recording P&E's server (`docs/parity.md`).
+**[HW]** observed on a DEVKIT-MPC5744P by recording OpenSDA USB traffic
+(`docs/parity.md`).
 
 Primary documents to obtain (NXP login may be required):
 
@@ -20,25 +21,25 @@ Primary documents to obtain (NXP login may be required):
 | GDB Remote Protocol — https://sourceware.org/gdb/current/onlinedocs/gdb.html/Remote-Protocol.html | RSP packets |
 | GDB PowerPC features — https://sourceware.org/gdb/current/onlinedocs/gdb.html/PowerPC-Features.html | target XML |
 
-## 1. OpenSDA and the P&E USB protocol
+## 1. OpenSDA vendor USB protocol (VID 0x1357)
 
-- **[S]** VID 0x1357 = P&E Microcomputer Systems (seen in Linux usb.ids/lsusb, e.g.
+- **[S]** VID 0x1357 appears in Linux usb.ids/lsusb (e.g.
   https://gist.github.com/cengiz-io/913ca358432cafd3f07faf53582c151e, `1357:0503` USB-ML-12).
-- **[I]** OpenSDA v1 = Kinetis K20 (MK20DX128) running the P&E bootloader; holding reset
+- **[I]** OpenSDA v1 = Kinetis K20 (MK20DX128) running the OpenSDA bootloader; holding reset
   at power-up enumerates as a MSD "BOOTLOADER" drive; `.SDA` app files are dropped on it.
-  The P&E debug app enumerates as a composite device (CDC serial + vendor debug interface).
+  The debug app enumerates as a composite device (CDC serial + vendor debug interface).
   Documented in OPENSDAUG.
-- **[I]** Common P&E PIDs: 0x0707 (OpenSDA on FRDM boards), 0x0089 range used by newer
+- **[I]** Common PIDs: 0x0707 (OpenSDA on FRDM boards), 0x0089 range used by newer
   OpenSDA debug apps; vendor interface uses bulk EP 0x02 OUT / 0x81 IN. **[RE]** we observe
   PID 0x0089 and debug interface 2 on the DEVKIT-MPC5744P.
-- **[S/negative]** No public reverse-engineering of the P&E Multilink/OpenSDA wire protocol was
-  found (GitHub search, OpenOCD has no pemicro driver). P&E publishes only hardware docs:
+- **[S/negative]** No public reverse-engineering of the Multilink/OpenSDA wire protocol was
+  found (GitHub search, OpenOCD has no matching driver). Hardware-oriented docs exist at:
   https://www.nxp.com/docs/en/fact-sheet/UMULTILINKFS.pdf,
   https://www.nxp.com/docs/en/supporting-information/USBMLUNIVERSALFX.pdf.
 - **[I]** Related open sources worth consulting for method (not the same protocol): USBDM
   (pgo, https://github.com/podonoghue/usbdm-eclipse-makefiles-build — supports OSBDM/OSJTAG,
   has MPC/JTAG + OnCE routines), Freescale OSBDM/OSJTAG GPL firmware (bundled in old CodeWarrior),
-  pyOCD/CMSIS-DAP OpenSDA v2 (different protocol, not P&E).
+  pyOCD/CMSIS-DAP OpenSDA v2 (different protocol from the OpenSDA v1 vendor debug app).
 - **[RE]** Framing: OUT 256-byte packets `AA 55 lenHi lenLo payload…` (1280-byte variant
   `BB 66`); IN replies `99 66 lenHi lenLo` (`88 A5` for 1280). First command `01 0B` returns a
   comma-separated ID string; PPC commands = group byte `0x07` + sub-opcode. Not confirmable
@@ -61,7 +62,7 @@ Primary documents to obtain (NXP login may be required):
 - **[I]** MPC5744P JTAGC 6-bit opcodes: IDCODE 0x01, ACCESS_AUX_TAP_NPC 0x10,
   ACCESS_AUX_TAP_ONCE 0x11 (0b010001)… **verify in MPC5744PRM JTAGC chapter**; BYPASS = all ones.
 - **[HW]** Contradicts the line above: on the DEVKIT-MPC5744P the JTAGC IR is **5 bits**,
-  IDCODE (0x01) reads `0x39B4501D`, P&E selects the e200 OnCE with **0x1A** and the NPC
+  IDCODE (0x01) reads `0x39B4501D`, opensda selects the e200 OnCE with **0x1A** and the NPC
   with 0x10 (4-bit IR behind it). OnCE JTAG ID (RS 0x02) reads `0x07C3C01D`.
 - **[I]** JTAG IDCODE: read via IDCODE; NXP mfr ID 0x00E, part field from RM. Do not hard-code
   without the RM table.
@@ -97,9 +98,9 @@ Primary documents to obtain (NXP login may be required):
   as debug entry), DMDIS (MMU disabled in debug), WKUP, I_DE. AN3283 shows writing OCR with
   DR|FDB (`0x05`) to halt.
 
-- **[HW]** OnCE RS 0x2F is the external debug status P&E reads after every stop
+- **[HW]** OnCE RS 0x2F is the external debug status opensda reads after every stop
   (IAC1 hit = `0x00800010`, DAC1 write = `0x00040010`); DBCR0 is RS 0x31, DBCR2 0x33.
-  OCR values P&E writes: `0x1807` halt request, `0x1806` before GO|EX, `0x1802` running.
+  OCR values opensda writes: `0x1807` halt request, `0x1806` before GO|EX, `0x1802` running.
 
 ### CPUSCR (192 bits = 6×32)
 - **[I]** Order shifted (first in = LSB-first stream): **CTL, IR, PC, MSR, WBBR(high), WBBR(low)**
@@ -107,7 +108,7 @@ Primary documents to obtain (NXP login may be required):
 - **[I]** CTL fields: FFRA (bit 10, use WBBRlow as rA instead of GPR), IRSTAT0-9, PCOFST
   (bits 15:12, PC offset to correct on exit), PCINV (bit 11, PC invalid), WAITING.
 - **[HW]** Word order confirmed (WBBRlow shifts out first). FFRA = 0x400 confirmed. After a
-  DAC hit CTL reads `0x1002` (PCOFST = 1); P&E resumes at PC−4 with IR = `or r0,r0,r0`.
+  DAC hit CTL reads `0x1002` (PCOFST = 1); opensda resumes at PC−4 with IR = `or r0,r0,r0`.
 - **[S/I] Procedure (AN3283, AN4035):**
   1. JTAGC IR ← ACCESS_AUX_TAP_ONCE; OCMD ← Enable_OnCE if needed.
   2. Write OCR DR|FDB; poll OSR until DEBUG=1.
@@ -153,7 +154,7 @@ Primary documents to obtain (NXP login may be required):
   - Program: MCR.PGM=1; write up to 32 bytes (one page, 64-bit aligned) — first write is the
     interlock; EHV=1; poll DONE; check PEG; EHV=0; PGM=0.
 - **[S]** ERR008891: false address-encode errors via MCR[AEE] (errata link above).
-- **[HW]** Corrects the masks above for MPC5744P, from NXP's C55 driver inside P&E's
+- **[HW]** Corrects the masks above for MPC5744P, from NXP's C55 driver as used in
   `nxp_mpc5744p_1x32x616k_cflash.pcp` and confirmed by programming the board:
   EHV `0x1`, **ERS `0x4`**, **PGM `0x10`**, PEG `0x200`, DONE `0x400`. Program data and
   interlocks are plain 32-bit stores, up to 128 bytes per operation. Implemented SEL bits:
