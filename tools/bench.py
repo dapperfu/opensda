@@ -3,10 +3,10 @@
 
     tools/bench.py [--host H] PORT [--json OUT] [--quick]
 
-Runs the same workload against any server (P&E's or ours) and prints one line
-per operation. Everything is non-destructive: RAM writes go to the first
-64 KiB of SRAM (0x40000000), which the reset script re-initialises anyway;
-flash is only read.
+Runs the same workload against a running GDB server and prints one line per
+operation. Everything is non-destructive: RAM writes go to the first 64 KiB of
+SRAM (0x40000000), which the reset script re-initialises anyway; flash is only
+read.
 
 Operations, in order:
   connect      TCP connect + qSupported + ? + full target.xml + memory map
