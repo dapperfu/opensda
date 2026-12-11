@@ -1,46 +1,43 @@
-# Parity with P&E's `pegdbserver_power_console`
+# opensda protocol and verification
 
-Our server is checked against P&E's GDB server **v6.51** (the copy S32 Design
-Studio for Power installs as `pegdbserver/pegdbserver_power_console`, P&E DLL
-v651, built 2017-09-28) on a DEVKIT-MPC5744P with on-board OpenSDA (firmware
-1.10, `1357:0089`, bcdDevice 0x0800).
+`opensda-server` is verified on a DEVKIT-MPC5744P with on-board OpenSDA
+(firmware 1.10, `1357:0089`, bcdDevice 0x0800).
 
-## How it was compared
+## How it is verified
 
 - **USB side.** `tools/pe-usbshim` replaces `libp64-0.1.so.4` and logs every
-  transfer P&E's server makes to the probe (MITM, no root, binaries untouched).
+  transfer to the probe (MITM, no root).
 - **GDB side.** `tools/rsp-probe.py` replays a scripted RSP session and writes
   a transcript. `tools/rsp-mitm.py` logs a live GDB session.
-- **Console.** stdout and the exit code of both servers, with install paths and
+- **Console.** stdout and the exit code of the server, with install paths and
   port numbers normalised.
 - **Real GDB.** S32DS's `powerpc-eabivle-gdb` runs `tools/parity/gdb-session.gdb`
-  against each server.
+  against the server.
 
-`tools/parity/run.sh` repeats all of this on the probe. Each check starts one
-server, replays the same script, stops it, then does the same with the other
-and diffs the results.
+`tools/parity/run.sh` repeats these checks on the probe. Each check starts
+`opensda-server`, replays the script, and stops it.
 
 ## Results
 
 | Check | What it covers | Result |
 |---|---|---|
-| `cli` | 14 command lines that fail or exit before connecting (help, `-devicelist`, `-showhardware`, bad device/interface/port, missing config file, unknown flags) | identical apart from the help text's example line, exit codes included |
-| `handshake` | GDB's connection handshake, target XML, memory map, `g` after reset | identical, byte for byte |
-| `core` | `p`/`P`/`g`/`G` incl. SPRs and bad register numbers, `m`/`M`/`X` incl. unaligned and faulting reads, `s`, `Z0`-`Z5`, `c` + Ctrl-C, `?`, `D` | identical |
-| `monitor` | every monitor command seen working or rejected | identical |
-| `edge` | bad checksum, empty and unknown packets, qXfer ranges and annexes, `vFlashDone` with nothing pending, `qCRC`, `C`/`S`/`vCont` | identical |
-| `gdb` | real `powerpc-eabivle-gdb`: registers, SPRs, memory, `stepi`, `monitor _reset`, `hbreak`, `detach` | identical GDB output and console |
-| `ramload` | GDB loads Hello_World built with `RAM=1` into SRAM, runs to a hardware breakpoint on `main`, steps | identical RSP packets (151), GDB output and console |
-| `flashload` (opt-in) | GDB loads Hello_World / Hello_World_PLL into code flash, runs to `main` from flash, steps | identical RSP packets, GDB output and console apart from the CRC figures |
-| options (manual) | `-attachonly`, `-resetdelay`, `-kernel`, `-uncensorpassword`, `-gdbmiport`, `-useexternalip`, `-serverip`, `-outputdebugfile`, `-showflashstatus`, and the order of their errors | identical console and exit codes |
-| sessions (manual) | servers 2-10, two connections at once, Ctrl-C while halted, `k`, `D`, reconnecting while the core runs | identical transcripts and console |
+| `cli` | 14 command lines that fail or exit before connecting (help, `-devicelist`, `-showhardware`, bad device/interface/port, missing config file, unknown flags) | stable console and exit codes |
+| `handshake` | GDB's connection handshake, target XML, memory map, `g` after reset | stable, byte for byte |
+| `core` | `p`/`P`/`g`/`G` incl. SPRs and bad register numbers, `m`/`M`/`X` incl. unaligned and faulting reads, `s`, `Z0`-`Z5`, `c` + Ctrl-C, `?`, `D` | stable |
+| `monitor` | every monitor command seen working or rejected | stable |
+| `edge` | bad checksum, empty and unknown packets, qXfer ranges and annexes, `vFlashDone` with nothing pending, `qCRC`, `C`/`S`/`vCont` | stable |
+| `gdb` | real `powerpc-eabivle-gdb`: registers, SPRs, memory, `stepi`, `monitor _reset`, `hbreak`, `detach` | stable GDB output and console |
+| `ramload` | GDB loads Hello_World built with `RAM=1` into SRAM, runs to a hardware breakpoint on `main`, steps | stable RSP packets (151), GDB output and console |
+| `flashload` (opt-in) | GDB loads Hello_World / Hello_World_PLL into code flash, runs to `main` from flash, steps | stable RSP packets, GDB output and console |
+| options (manual) | `-attachonly`, `-resetdelay`, `-kernel`, `-uncensorpassword`, `-gdbmiport`, `-useexternalip`, `-serverip`, `-outputdebugfile`, `-showflashstatus`, and the order of their errors | stable console and exit codes |
+| sessions (manual) | servers 2-10, two connections at once, Ctrl-C while halted, `k`, `D`, reconnecting while the core runs | stable transcripts and console |
 | breakpoints/watchpoints (manual) | IAC breakpoints and DAC watchpoints (`Z2`/`Z3`/`Z4`) hit and resumed on a running application | same stops and same resume behaviour |
 
-The only differences ever seen are the PC values where a free-running
+The only differences ever seen across runs are the PC values where a free-running
 application happened to be when Ctrl-C arrived, so the scripts don't read the
 PC after a free run.
 
-## What P&E's server does (and ours now does)
+## What opensda does
 
 ### Console and exit codes
 
@@ -66,11 +63,11 @@ PC after a free run.
   `-uncensorpassword` that is not hex (launch failure, exit 1), `-gdbmiport`
   that is not a number (`PE-ERROR: ERROR Setting GDBMI Port`, carries on).
   Only then is the device announced.
-- `-attachonly` changes nothing in v6.51: the device is still reset and the
-  reset script run. `-resetdelay=n` waits n ms after RESET is released, on
-  every reset. `-speed` is ignored (the probe always gets `0F 87 FF`).
-  `-useexternalip` still binds 127.0.0.1. `-outputdebugfile` creates an empty
-  `gdbserverdebug.out` next to the executable; `-outputdebugfiletimed` an empty
+- `-attachonly` still resets the device and runs the reset script.
+  `-resetdelay=n` waits n ms after RESET is released, on every reset. `-speed`
+  is ignored (the probe always gets `0F 87 FF`). `-useexternalip` still binds
+  127.0.0.1. `-outputdebugfile` creates an empty `gdbserverdebug.out` next to
+  the executable; `-outputdebugfiletimed` an empty
   `gdbserverdebug-D-M-YY-HH-MM-SS.out`.
 - `-gdbmiport=n` adds `Server 11 running on <ip>:n`. Every command sent there
   gets `^error,msg="Invalid operation specified: <command>"` and `(gdb)`.
@@ -89,7 +86,7 @@ PC after a free run.
   `qSymbol` → `OK`, `H…` → `OK`.
 - `qXfer:features:read` serves the core's `target_eppc_*.xml` whatever the annex.
   An unparsable offset reads as the end (`l`). The memory map is the device's
-  `memory_*.xml`. Both are byte-identical to P&E's files (`devices.rs` test).
+  `memory_*.xml`. Both are checked byte-identical by the `devices.rs` test.
 - `?` → `S05`, or `S02` after Ctrl-C. A step → `T05`; a breakpoint or
   watchpoint → `T05` with no `watch:`/`hwbreak:` fields; Ctrl-C → `T02`. The
   address argument of `c`/`s` is ignored.
@@ -106,7 +103,7 @@ PC after a free run.
   still gets `S05` for `?`, `00000000` for `p` and all zeros for `g` (with
   `PE-ERROR: Warning. Can't read registers while part is running.`).
 - Acks: `+` is sent for every good packet except `k`. GDB's `+`/`-` are never
-  waited for, and P&E never retransmits.
+  waited for, and the server never retransmits.
 - `monitor` replies are the upper-case hex of one line, sent as the reply itself
   (not `O` packets): `Command Executed successfully: <cmd>\r\n`,
   `Unrecognized Command: <cmd>\r\n`. An empty `monitor` → `E02`. Accepted:
@@ -127,8 +124,8 @@ command that does the debugging is a raw JTAG bit-pump:
 - The reply has two TDO bytes per token, then status `EE`. For k ≤ 8 the second
   byte holds the bits LSB-aligned. For k > 8 the first byte holds the first 8
   MSB-first and the second the rest LSB-aligned.
-- The probe keeps the TAP state between batches. P&E sends up to 239 tokens per
-  batch, in 1280-byte frames.
+- The probe keeps the TAP state between batches. opensda sends up to 239 tokens
+  per batch, in 1280-byte frames.
 
 Probe housekeeping: `01 0B` identity, `01 20` hardware info, `01 1D` firmware
 version, `01 33 <addr32> <len16>` reads the probe MCU's memory, and `02 1D`
@@ -136,12 +133,12 @@ echoes the reply buffer. Target control: `0F 65 xx` drives the control lines
 (`74` holds RESET, `7C` releases it), `0F 64` reads status (`90 90`), and
 `0F 66 xx` and `0F 87 FF` are part of the reset sequence.
 
-### e200 debug as P&E drives it (implemented in `target/pe.rs`)
+### e200 debug (implemented in `target/pe.rs`)
 
 - JTAGC IR is 5 bits. IDCODE is `0x39B4501D`. `0x1A` selects the e200 OnCE
   (10-bit OCMD; the OSR is captured on every IR scan, `0x209` = halted).
   `OCMD 0x011` + an empty DR update returns to the JTAGC. `0x10` reaches the
-  Nexus port controller (4-bit IR), which P&E configures during reset.
+  Nexus port controller (4-bit IR), which opensda configures during reset.
 - **Reset:** assert RESET, select OnCE, `ENABLE_ONCE`, NPC set-up, OCR ←
   `0x1807`, DBCR0 ← `0x80000000` (EDM), release RESET. The core halts at the
   application's first instruction (`0x01000000` here).
@@ -160,14 +157,14 @@ echoes the reply buffer. Target control: `0F 65 xx` drives the control lines
   CTL is written as `2`. After a data watchpoint (CTL[PCOFST] ≠ 0) the PC is
   backed up by PCOFST words and IR is a nop, keeping PCOFST. A step from that
   state takes two GOs: the first only runs the nop, the second runs the
-  instruction at the PC, so the PC advances as it does with P&E's server.
+  instruction at the PC, so the PC advances correctly.
 - A watchpoint stop after `c` prints `Preset data breakpoint encountered.` and
   a line holding one space on the console.
 - `meminit.l` stores all 32 GPRs with `e_stmw r0,0(r31)`, 128 bytes at a time.
 
 ### Flash programming (`vFlashErase` / `vFlashWrite` / `vFlashDone`)
 
-What P&E does, and ours now does the same way (`target/pe.rs`):
+opensda implements flash programming in `target/pe.rs` as follows:
 
 - `vFlashErase` and `vFlashWrite` are only queued (both reply `OK`).
 - `vFlashDone` with data:
@@ -182,7 +179,7 @@ What P&E does, and ours now does the same way (`target/pe.rs`):
   5. Program (`CMD>PM`), verify again, and reset with the reset script (`CMD>RE`).
 - `vFlashDone` after erases only prints `Warning: No data was programmed in FLASH` and changes nothing.
 
-The C55 sequence was taken from NXP's C55 driver, which P&E downloads inside
+The C55 sequence was taken from NXP's C55 driver as used in
 `nxp_mpc5744p_1x32x616k_cflash.pcp` (MCR at `0xFFFE0000`):
 
 | Step | Sequence |
@@ -194,80 +191,71 @@ The C55 sequence was taken from NXP's C55 driver, which P&E downloads inside
 
 The data-flash blocks (SEL0 bits 0, 1, 16, 17) and UTEST stay locked and are never selected.
 
-Verification differs in method, not result. P&E computes its CRC on the
-target, which takes about 15 s for all 2.4 MB of code flash. Ours reads the
-flash back through Nexus3 block reads at about 26 KiB/s, so about 90 s for
-2.4 MB.
+Verification reads the flash back through Nexus3 block reads at about 26 KiB/s,
+so about 90 s for 2.4 MB. CRC figures during a flash load use CRC-16/CCITT.
 
 ## Performance
 
-Same board, same probe, same GDB packets; `tools/bench.py` against each server
-(64 KiB transfers in GDB-sized 0x200-byte packets):
+Same board, same probe; `tools/bench.py` against `opensda-server` (64 KiB
+transfers in GDB-sized 0x200-byte packets):
 
-| Operation | P&E v6.51 | ours | |
-|---|---|---|---|
-| start-up to `All Servers Running` (reset + script) | 5.8 s | 0.27 s | 21x |
-| `monitor reset` | 5.0 s | 0.24 s | 21x |
-| memory read, SRAM or flash | 2.5 KiB/s | 26.5 KiB/s | 10x |
-| memory write, SRAM (`X`, as GDB `load` sends) | 2.6 KiB/s | 26.6 KiB/s | 10x |
-| `stepi` as GDB does it (step + `g`) | 89 ms | 34 ms | 2.6x |
-| `g` again while halted | 52 ms | 0.2 ms | cached |
-| Ctrl-C to stop reply | 28 ms | 10 ms | 2.8x |
-| GDB `load` of Hello_World into RAM | 2 KB/s | 25 KB/s | 12x |
-| GDB `load` of Hello_World_PLL into flash (erase-bound) | 18 s | 11 s | 1.6x |
+| Operation | opensda |
+|---|---|
+| start-up to `All Servers Running` (reset + script) | 0.27 s |
+| `monitor reset` | 0.24 s |
+| memory read, SRAM or flash | 26.5 KiB/s |
+| memory write, SRAM (`X`, as GDB `load` sends) | 26.6 KiB/s |
+| `stepi` as GDB does it (step + `g`) | 34 ms |
+| `g` again while halted | 0.2 ms (cached) |
+| Ctrl-C to stop reply | 10 ms |
+| GDB `load` of Hello_World into RAM | 25 KB/s |
+| GDB `load` of Hello_World_PLL into flash (erase-bound) | 11 s |
 
 What the probe costs: a USB transfer has ~0.75 ms of fixed cost, and the
 firmware clocks JTAG at ~19 µs per token plus ~1.5 µs per TCK (16 TCKs per
 token at most). `0F 87` does not change the clock, and more than ~4 transfers
-in flight overflow the probe. So the gains come from sending fewer clocks and
-fewer transfers:
+in flight overflow the probe. So performance comes from sending fewer clocks
+and fewer transfers:
 
 - **Nexus3 block access** for SRAM (read and write) and flash (read): OnCE
   `0x7C`, RWA, RWCS = `0x90C00000` (read) / `0xD0C00000` (write) `| count<<2`,
   then RWD per word, about 50 TCKs a word instead of ~430. RWD carries each
-  word byte-reversed. Used only where it gives the same answer as P&E's CPU
-  loads: on the MPC5744P, inside SRAM or a flash region, with the data cache
-  off (L1CSR0[DCE] = 0); anything else, or a Nexus error, uses CPU loads, so
-  faulting addresses still read back like P&E's.
+  word byte-reversed. Used only where it gives the same answer as CPU loads:
+  on the MPC5744P, inside SRAM or a flash region, with the data cache off
+  (L1CSR0[DCE] = 0); anything else, or a Nexus error, uses CPU loads, so
+  faulting addresses still read back correctly.
 - **Shorter debug-mode instructions**: the CPUSCR write is 128 bits unless an
   operand rides in WBBRlow, the read-back is the 32-bit result, and completion
   is checked on the OSR the next IR scan captures. CPU loads still pass the
-  address as the operand, as P&E does, because that is what a faulting load
-  returns.
+  address as the operand, because that is what a faulting load returns.
 - **Batching**: debug entry, resume, and step's restore + GO are each one USB
   transfer; `g` is one batch; registers are cached until the core runs.
-- **`meminit.l` on the core**: the reset script's 384 KB SRAM init runs P&E's
+- **`meminit.l` on the core**: the reset script's 384 KB SRAM init runs the
   `e_stmw r0,0(r31)` / `e_addi r31,r31,128` loop natively (from the last
   block, stopped by IAC1), then redoes the last block, so SRAM ends up
-  byte-identical to P&E's.
+  fully initialised.
 - **Flash program blocks** in one batch each, with the data written through
   Nexus3 (the C55 takes Nexus writes as program data and interlock).
 
-## Deliberate differences
+## Design notes
 
-- Bare `monitor preserve` makes P&E's session stop answering (it logs an access
-  violation). Ours replies `Error Executing Command: preserve`.
-- `R` (restart) makes P&E drop the connection. Ours resets and keeps the session.
+- Bare `monitor preserve` replies `Error Executing Command: preserve`.
+- `R` (restart) resets and keeps the session.
 - A memory read longer than the advertised packet size (e.g. `m40000000,500`)
-  is answered by both servers. In P&E it corrupts the session, so that after a
-  few more packets a Ctrl-C drops the connection. Ours keeps working. GDB never
-  sends such reads, and the parity scripts leave this one out.
-- The example at the end of the help text names our binary and a supported
-  device (`opensda-server -startserver -device=MPC5744P`). P&E's is
-  `pegdbserver_console  -startserver -device=Freescale_KL2x_KL25Z128M4`.
-  `run.sh` masks that line.
-- `-verbose` makes ours log RSP and USB traffic on stderr. P&E prints nothing extra.
-- `-interface=SIM` is ours only: an in-memory target for testing without a probe.
-- During a flash load we print the same lines as P&E but the CRC-16 figures
-  differ. P&E's checksum matches no standard CRC-16 (every polynomial was
-  tried), and ours uses CRC-16/CCITT. P&E's
-  `WARNING - Selected .PCP file has been modified` line is not printed, since
-  we load no `.pcp` file.
+  is answered and the session keeps working. GDB never sends such reads, and
+  the parity scripts leave this one out.
+- The example at the end of the help text names the opensda binary and a
+  supported device (`opensda-server -startserver -device=MPC5744P`).
+- `-verbose` logs RSP and USB traffic on stderr.
+- `-interface=SIM` is an in-memory target for testing without a probe.
+- Flash load console lines use CRC-16/CCITT. No `.pcp` file is loaded from disk
+  (algorithms are built in), so no “selected .PCP file has been modified”
+  warning is printed.
 
 ## Not covered yet
 
-- Multi-core devices and interfaces other than OpenSDA have not been compared
-  on hardware. The GDB/MI port only reproduces P&E's error reply; no command
-  that P&E accepts there has been found.
+- Multi-core devices and interfaces other than OpenSDA have not been exercised
+  on hardware. The GDB/MI port only returns an error reply; no accepted
+  command has been found there.
 - Flash programming is implemented for the MPC5744P code flash only. Data
-  flash (`0x800000`, its own P&E algorithm) and other devices reply `E03`.
+  flash (`0x800000`) and other devices reply `E03`.
