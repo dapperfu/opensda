@@ -1,10 +1,9 @@
-//! Command line compatible with P&E `pegdbserver_power_console` (v6.51).
+//! Command line for `opensda-server` (Eclipse/S32DS launch-flag compatible).
 //!
 //! Arguments are `-flag` or `-flag=value`, case-insensitive. Unknown flags
-//! are ignored silently, as P&E does.
+//! are ignored silently.
 
-/// Help text as P&E prints it, except for the example line at the end
-/// (P&E's reads `pegdbserver_console  -startserver -device=Freescale_KL2x_KL25Z128M4`).
+/// Help text printed when `-startserver` is absent.
 pub const HELP: &str = "\
 List of valid parameters
 -devicelist : Displays valid device name list and terminates
@@ -13,8 +12,8 @@ List of valid parameters
 -serverport=n : Server TCP/IP port number is n (by default 7224)
 -useexternalip : Server TCP/IP IP address is the PCs IP address (instead of localhost)
 -serverip=n : Server TCP/IP IP address is nnn.nnn.nnn.nnn
--showhardware : Shows list of autodetected P&E debug hardware/ports
--interface=n : Specify P&E hardware interface
+-showhardware : Shows list of autodetected OpenSDA debug hardware/ports
+-interface=n : Specify hardware interface
 -port=n : Choose hardware number/ip/name/serialnumber n. Default is USB1
 -attachonly : Do not reset the device on connection (default OFF)
 -speed=n : Shift frequency is n KHz. Default is 5000 KHz.
@@ -28,8 +27,8 @@ List of valid parameters
 -gdbmiport=n : Enables GDB/MI interface, using port number n
 -kernel=OS : Enables kernel aware debugging for the specified OS. (Eg. freertos)
 -uncensorpassword=n : Attempts to uncensor processor with password n (hexadecimal)
--outputdebugfiletimed : Generates a timed debug .out file in the P&E plugin directory
--outputdebugfile : Generates a debug .out file in the P&E plugin directory
+-outputdebugfiletimed : Generates a timed debug .out file in the plugin directory
+-outputdebugfile : Generates a debug .out file in the plugin directory
 
 Example of a GDB Server Launch :
 
@@ -42,7 +41,7 @@ pub struct Args {
     pub raw: Vec<String>,
     pub start_server: bool,
     pub device: Option<String>,
-    /// Unvalidated `-serverport=` text; P&E reports a bad value only when starting.
+    /// Unvalidated `-serverport=` text; a bad value is reported only when starting.
     pub server_port: Option<String>,
     pub server_ip: Option<String>,
     pub use_external_ip: bool,
@@ -56,7 +55,7 @@ pub struct Args {
     pub verbose: bool,
     pub single_session: bool,
     pub config_file: Option<String>,
-    /// Set when `-configfile=` could not be read; P&E prints an error and exits.
+    /// Set when `-configfile=` could not be read; the server prints an error and exits.
     pub config_error: bool,
     pub core_num: u32,
     pub gdbmi_port: Option<String>,
@@ -176,7 +175,7 @@ impl Args {
         s
     }
 
-    /// TCP port, or `Err(text)` for P&E's "Illegal Port Number" error.
+    /// TCP port, or `Err(text)` for the "Illegal Port Number" error.
     pub fn port_number(&self) -> Result<u16, String> {
         match &self.server_port {
             None => Ok(7224),
@@ -184,8 +183,8 @@ impl Args {
         }
     }
 
-    /// IP address the servers listen on and report. P&E v6.51 still binds
-    /// 127.0.0.1 with `-useexternalip` (seen on a host with LAN addresses).
+    /// IP address the servers listen on and report. Still binds 127.0.0.1 with
+    /// `-useexternalip` (seen on a host with LAN addresses).
     pub fn bind_ip(&self) -> String {
         self.server_ip.clone().unwrap_or_else(|| "127.0.0.1".into())
     }
