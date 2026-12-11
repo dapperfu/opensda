@@ -1,2 +1,2 @@
-# Vendored P&E data must stay byte-identical (served verbatim over qXfer).
+# Vendored device data must stay byte-identical (served verbatim over qXfer).
 crates/opensda-server/data/** -text
