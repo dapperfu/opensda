@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate opensda-server's device table from a P&E `gdi/P&E` directory.
+"""Regenerate opensda-server's device table from a vendored `gdi/P&E` directory.
 
     tools/gen-devices.py "/usr/local/s32ds-power-linux/pegdbserver/gdi/P&E"
 
@@ -11,11 +11,11 @@ per-core target XMLs and the reset script, and writes:
   crates/opensda-server/data/scripts/*.mac   reset scripts, byte for byte
 
 and records each device's flash algorithm file name and its three header
-comment lines, which P&E's server echoes when it loads the algorithm.
+comment lines, which opensda-server echoes when it loads the algorithm.
 
 Memory maps are stored as region tables; the generator checks that rendering
-each table reproduces the original XML exactly, so qXfer:memory-map replies are
-identical to P&E's.
+each table reproduces the original XML exactly, so qXfer:memory-map replies stay
+byte-identical to the vendored sources.
 """
 import os
 import re
