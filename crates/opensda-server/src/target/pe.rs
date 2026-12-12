@@ -478,6 +478,35 @@ impl PeTarget {
     /// Select this device's OnCE and request a halt. Used when a running
     /// application has dropped TDO and the request written before the first
     /// RESET release is no longer in effect.
+    /// Poll OnCE while the probe is still holding RESET. A status of 0 means
+    /// the reset escalator already fired; the only recovery is a power cycle
+    /// with RESET held the whole time. This does not release RESET and does
+    /// not retry a background-mode entry after the core is running.
+    fn halt_while_reset_held(&mut self) -> TResult<()> {
+        println!("Holding RESET. Halt is requested before the watchdog can run.");
+        let t0 = Instant::now();
+        let mut told = false;
+        loop {
+            let osr = self.osr()?;
+            if osr_halted(osr) {
+                crate::gdb::vlog!("OSR {osr:#05x} while RESET is held");
+                return Ok(());
+            }
+            if osr == 0 && !told {
+                println!(
+                    "OnCE status is 0 while RESET is held. The part is in reset escalation. Power-cycle the board now; RESET stays asserted until the core halts."
+                );
+                told = true;
+            }
+            if t0.elapsed() > Duration::from_secs(45) {
+                return Err(TargetError::Other(
+                    "OnCE did not answer while RESET was held. Power-cycle the board while RESET is held, then connect again.".into(),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn arm_debug(&mut self) -> TResult<()> {
         let j = self.jtag;
         let mut s = vec![ocmd(rs::NOREG), Scan::DrUpdate, ir(j.ir_len, j.once), ocmd(rs::ENABLE_ONCE)];
@@ -781,6 +810,23 @@ impl Target for PeTarget {
         }
         s.extend([ocmd(rs::OCR), dr32(OCR_HALT), ocmd(rs::DBCR0), dr32(DBCR0_EDM), ocmd(rs::DBCR0), dr32(DBCR0_EDM)]);
         self.scan(&s)?;
+        // The MPC5748G watchdog resets the part a few times and then the reset
+        // escalator holds it there. OnCE stays at 0 once that has happened, and
+        // releasing RESET to "force background mode" does not bring it back.
+        // Halt while RESET is still held, stop the watchdog, then release.
+        if self.dev.name == "MPC5748G" {
+            self.halt_while_reset_held()?;
+            self.enter_debug()?;
+            self.disable_swt()?;
+            self.pins(&[&[0x0F, 0x65, 0x7C]])?;
+            std::thread::sleep(Duration::from_millis(20));
+            self.halted = None;
+            self.pending = None;
+            if !halt {
+                self.resume()?;
+            }
+            return Ok(());
+        }
         // Release RESET; the core stops at the first instruction of the application.
         self.pins(&[&[0x0F, 0x65, 0x7C]])?;
         // P&E puts -resetdelay here, on top of its usual 13 ms.
