@@ -475,6 +475,17 @@ impl PeTarget {
         Ok(())
     }
 
+    /// Select this device's OnCE and request a halt. Used when a running
+    /// application has dropped TDO and the request written before the first
+    /// RESET release is no longer in effect.
+    fn arm_debug(&mut self) -> TResult<()> {
+        let j = self.jtag;
+        let mut s = vec![ocmd(rs::NOREG), Scan::DrUpdate, ir(j.ir_len, j.once), ocmd(rs::ENABLE_ONCE)];
+        s.extend([ocmd(rs::OCR), dr32(OCR_HALT), ocmd(rs::DBCR0), dr32(DBCR0_EDM)]);
+        self.scan(&s)?;
+        Ok(())
+    }
+
     fn read_once32(&mut self, reg: u64) -> TResult<u32> {
         Ok(self.scan(&[ocmd(OCMD_READ | reg), dr_zero(32)])?[1].word(0))
     }
@@ -782,6 +793,7 @@ impl Target for PeTarget {
         self.halted = None;
         let t0 = Instant::now();
         let mut requested = false;
+        let mut rearmed = false;
         loop {
             let osr = self.osr()?;
             if osr_halted(osr) {
@@ -796,9 +808,26 @@ impl Target for PeTarget {
                 self.write_once32(rs::DBCR0, DBCR0_EDM)?;
                 requested = true;
             }
+            // A running MPC5748G application leaves TDO low after the first
+            // release, so the status is 0 and the request above never runs.
+            // Hold RESET again and rewrite the halt before the next release.
+            if !rearmed && osr == 0 && t0.elapsed() > Duration::from_millis(40) {
+                crate::gdb::vlog!("OSR 0 after reset; reasserting RESET");
+                self.pins(&[&[0x0F, 0x65, 0x74]])?;
+                std::thread::sleep(Duration::from_millis(20));
+                self.arm_debug()?;
+                self.pins(&[&[0x0F, 0x65, 0x7C]])?;
+                std::thread::sleep(Duration::from_millis(20));
+                rearmed = true;
+            }
             if t0.elapsed() > Duration::from_secs(2) {
                 crate::gdb::vlog!("OSR {osr:#05x}: not in debug after reset");
-                return Err(TargetError::Other("Can not enter background mode.".into()));
+                let extra = if osr == 0 {
+                    " OnCE status stayed 0 after RESET; power-cycle the board and try again."
+                } else {
+                    ""
+                };
+                return Err(TargetError::Other(format!("Can not enter background mode.{extra}")));
             }
         }
         self.enter_debug()?;
