@@ -434,10 +434,15 @@ fn run(a: &Args) -> Result<(), Box<dyn Error>> {
     };
     let result = session();
     drop(client);
+    let tail = if result.is_err() {
+        server.as_ref().map(|s| s.error_context()).unwrap_or_default()
+    } else {
+        String::new()
+    };
     if let Some(s) = server.as_mut() {
         s.stop();
     }
-    result?;
+    result.map_err(|e| format!("{e}{tail}"))?;
     eprintln!("Done.");
     Ok(())
 }
@@ -544,6 +549,24 @@ impl Server {
             });
         }
         Ok(Server { child, log })
+    }
+
+    /// Lines that explain a failed flash or reset. Prefers `PE-ERROR` over the
+    /// rest of the console, which is mostly progress text.
+    fn error_context(&self) -> String {
+        std::thread::sleep(Duration::from_millis(100));
+        let lines = self.log.lock().unwrap();
+        let errors: Vec<&String> = lines.iter().filter(|l| l.contains("PE-ERROR") || l.contains("not in debug")).collect();
+        let show: Vec<&String> = if errors.is_empty() { lines.iter().collect() } else { errors };
+        if show.is_empty() {
+            return String::new();
+        }
+        let mut s = String::from("\nserver output:");
+        for l in show {
+            s.push_str("\n  ");
+            s.push_str(l);
+        }
+        s
     }
 
     fn log_tail(&self, device: &str) -> String {
