@@ -44,6 +44,11 @@ fn jtagc_for(name: &str) -> Jtagc {
         Jtagc { ir_len: 5, once: 0x1A, npc: Some(0x10) }
     }
 }
+
+/// IEEE 1149.1 IDCODE with NXP's manufacturer id (0x00E) in bits 11:1.
+fn idcode_nxp(id: u32) -> bool {
+    id & 1 == 1 && (id >> 1) & 0x7FF == 0x00E
+}
 const OCMD_LEN: usize = 10;
 const OCMD_READ: u64 = 0x200;
 const OCMD_GO: u64 = 0x100;
@@ -173,6 +178,7 @@ const SPR_CSRR1: u32 = 59;
 const SPR_IVPR: u32 = 63;
 const SPR_MCSR: u32 = 572;
 const SPR_L1CSR0: u32 = 1010;
+const SPR_L1CSR1: u32 = 1011;
 
 // -------------------------------------------------------------- JTAG ----
 
@@ -325,10 +331,11 @@ mod c55 {
 
 /// Code-flash window and the C55 lock/select masks for one part.
 ///
-/// MPC5748G block bits (value bit N = 1<<N, matching `SEL0.R = 0x80000000`
-/// for 0x00F90000): mid 0x00F90000–0x00FBFFFF are SEL0 bits 31..22, the
-/// 0x00FC0000–0x00FFFFFF blocks are SEL0 bits 13..7, and the 22 large blocks
-/// 0x01000000–0x0157FFFF are SEL2 bits 31..10. UTEST (0x00F8C000) and the
+/// MPC5748G block bits use the reference-manual numbering (bit 0 is the MSB),
+/// which is what `SEL0.R = 0x00000200` selects for 0x00FB8000 (bit 22).
+/// Mid 0x00F90000–0x00FBFFFF are SEL0 bits 31..22 (value 0x000003FF). The
+/// 0x00FC0000–0x00FFFFFF blocks are SEL0 bits 13..7 (value 0x017C0000). The
+/// 22 large blocks 0x01000000–0x0157FFFF are SEL2 bits 31..10. UTEST and the
 /// HSM blocks stay locked. The window is the P&E header
 /// `device=$00F90000, length=$005F0000`.
 #[derive(Clone, Copy)]
@@ -352,7 +359,7 @@ fn code_flash_for(name: &str) -> Option<CodeFlash> {
         });
     }
     if name == "MPC5748G" {
-        let sel = [0xFFC0_3F80, 0, 0xFFFF_FC00, 0];
+        let sel = [0x017C_03FF, 0, 0x003F_FFFF, 0];
         return Some(CodeFlash {
             start: 0x00F9_0000,
             end: 0x00F9_0000 + 0x005F_0000,
@@ -729,13 +736,29 @@ impl Target for PeTarget {
         std::thread::sleep(Duration::from_millis(120));
         self.pins(&[&[0x0F, 0x66, 0x01], &[0x0F, 0x66, 0x00]])?;
         let to_jtagc = [ocmd(rs::NOREG), Scan::DrUpdate];
-        let j = self.jtag;
-        let mut s = to_jtagc.to_vec();
-        s.extend([ir(j.ir_len, j.once), Scan::Reset]);
-        s.extend(to_jtagc.clone());
-        self.scan(&s)?;
-        let id = self.scan(&[ir(j.ir_len, JTAGC_IDCODE), dr_zero(32)])?[1].word(0);
-        crate::gdb::vlog!("JTAG IDCODE {id:#010x}");
+        // The configured width is tried first. A stuck IDCODE (all zeros or
+        // all ones) means that width did not select IDCODE, so the other
+        // width is tried before any OnCE opcode is used.
+        let alt = if self.jtag.ir_len == 6 {
+            Jtagc { ir_len: 5, once: 0x1A, npc: Some(0x10) }
+        } else {
+            Jtagc { ir_len: 6, once: 0x28, npc: None }
+        };
+        let mut live = None;
+        for j in [self.jtag, alt] {
+            let mut s = to_jtagc.to_vec();
+            s.extend([ir(j.ir_len, j.once), Scan::Reset]);
+            s.extend(to_jtagc.clone());
+            self.scan(&s)?;
+            let id = self.scan(&[ir(j.ir_len, JTAGC_IDCODE), dr_zero(32)])?[1].word(0);
+            crate::gdb::vlog!("JTAG IDCODE {id:#010x} (IR {} bits)", j.ir_len);
+            if idcode_nxp(id) {
+                live = Some(j);
+                break;
+            }
+        }
+        let j = live.unwrap_or(self.jtag);
+        self.jtag = j;
         let mut s = vec![ir(j.ir_len, j.once), ocmd(rs::ENABLE_ONCE)];
         // Nexus port controller set-up (MPC5744P). MPC5748G stays on the Z4 TAP.
         if let Some(npc) = j.npc {
@@ -1443,6 +1466,18 @@ impl PeTarget {
         Ok(())
     }
 
+    /// Loads and stores of flash go through the core. With the caches on, a
+    /// verify reads stale lines and a program store may never reach the C55.
+    fn disable_caches(&mut self) -> TResult<()> {
+        let mut ops = Vec::new();
+        for spr in [SPR_L1CSR0, SPR_L1CSR1] {
+            ops.push(Exec(e_ori(SCRATCH), Some(0)));
+            ops.push(Exec(mtspr(spr, SCRATCH), None));
+        }
+        self.exec(&ops, false)?;
+        Ok(())
+    }
+
     /// What P&E's `vFlashDone` does: reset, verify, and if anything differs
     /// erase the code flash module, program the queued data and verify again.
     fn program_queued(&mut self) -> TResult<()> {
@@ -1476,6 +1511,7 @@ impl PeTarget {
         // lets the soft-lock close again, the CR write is ignored, and the
         // still-running SWT resets the part mid-erase.
         self.disable_swt()?;
+        self.disable_caches()?;
         self.w32(c55::MCR, c55::MCR_CLEAR_RWE)?;
         let locks = self.flash.as_ref().map(|f| f.locks).unwrap_or(c55::LOCKS);
         for (r, v) in c55::LOCK.into_iter().zip(locks) {
@@ -1608,7 +1644,7 @@ mod tests {
         assert_eq!((p.ir_len, p.once, p.npc), (5, 0x1A, Some(0x10)));
         let f = code_flash_for("MPC5748G").unwrap();
         assert_eq!((f.start, f.end), (0x00F9_0000, 0x0158_0000));
-        assert_eq!(f.sel, [0xFFC0_3F80, 0, 0xFFFF_FC00, 0]);
+        assert_eq!(f.sel, [0x017C_03FF, 0, 0x003F_FFFF, 0]);
         assert_eq!(f.locks[0] & f.sel[0], 0);
         assert!(!f.erase_cfg);
         assert!(code_flash_for("MPC5744P").unwrap().erase_cfg);
