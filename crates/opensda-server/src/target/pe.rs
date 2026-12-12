@@ -24,13 +24,26 @@ use std::time::{Duration, Instant};
 
 // ------------------------------------------------------------- constants ----
 
-/// JTAGC instruction register length.
-const JTAGC_IR_LEN: usize = 5;
-/// JTAGC: route the TAP to the e200 OnCE.
-const JTAGC_ONCE: u64 = 0x1A;
-/// JTAGC: Nexus port controller (4-bit IR behind it).
-const JTAGC_NPC: u64 = 0x10;
 const JTAGC_IDCODE: u64 = 0x01;
+
+/// JTAGC instruction width and the aux-TAP opcodes for one device.
+/// MPC5744P is the 5-bit path recovered from P&E. MPC5748G is 6-bit; the
+/// boot Z4 is `ACCESS_AUX_TAP_Z4` = 0x28 (NXP, MPC5746C/5748G TAP sharing).
+#[derive(Clone, Copy)]
+struct Jtagc {
+    ir_len: usize,
+    once: u64,
+    /// Nexus port controller. Absent when that opcode is not known for the part.
+    npc: Option<u64>,
+}
+
+fn jtagc_for(name: &str) -> Jtagc {
+    if name == "MPC5748G" {
+        Jtagc { ir_len: 6, once: 0x28, npc: None }
+    } else {
+        Jtagc { ir_len: 5, once: 0x1A, npc: Some(0x10) }
+    }
+}
 const OCMD_LEN: usize = 10;
 const OCMD_READ: u64 = 0x200;
 const OCMD_GO: u64 = 0x100;
@@ -310,6 +323,47 @@ mod c55 {
     pub const SWT_CR: u32 = 0xFC05_0000;
 }
 
+/// Code-flash window and the C55 lock/select masks for one part.
+///
+/// MPC5748G block bits (value bit N = 1<<N, matching `SEL0.R = 0x80000000`
+/// for 0x00F90000): mid 0x00F90000–0x00FBFFFF are SEL0 bits 31..22, the
+/// 0x00FC0000–0x00FFFFFF blocks are SEL0 bits 13..7, and the 22 large blocks
+/// 0x01000000–0x0157FFFF are SEL2 bits 31..10. UTEST (0x00F8C000) and the
+/// HSM blocks stay locked. The window is the P&E header
+/// `device=$00F90000, length=$005F0000`.
+#[derive(Clone, Copy)]
+struct CodeFlash {
+    start: u32,
+    end: u32,
+    locks: [u32; 4],
+    sel: [u32; 4],
+    /// MPC5744P writes the two extra erase-config registers before EHV.
+    erase_cfg: bool,
+}
+
+fn code_flash_for(name: &str) -> Option<CodeFlash> {
+    if name == "MPC5744P" {
+        return Some(CodeFlash {
+            start: c55::CODE_START,
+            end: c55::CODE_END,
+            locks: c55::LOCKS,
+            sel: c55::SEL_CODE,
+            erase_cfg: true,
+        });
+    }
+    if name == "MPC5748G" {
+        let sel = [0xFFC0_3F80, 0, 0xFFFF_FC00, 0];
+        return Some(CodeFlash {
+            start: 0x00F9_0000,
+            end: 0x00F9_0000 + 0x005F_0000,
+            locks: [!sel[0], !sel[1], !sel[2], !sel[3]],
+            sel,
+            erase_cfg: false,
+        });
+    }
+    None
+}
+
 /// Nexus3 register select (DR8): `(index << 1) | write`.
 mod nexus {
     pub const RWCS_W: u64 = (7 << 1) | 1;
@@ -365,6 +419,8 @@ pub struct PeTarget {
     /// Try Nexus block writes for flash program data (cleared if the C55
     /// does not accept them).
     flash_nexus: bool,
+    jtag: Jtagc,
+    flash: Option<CodeFlash>,
 }
 
 impl PeTarget {
@@ -374,7 +430,9 @@ impl PeTarget {
         for cmd in [&[0x02, 0x1D, 0x01, 0x00][..], &[0x0F, 0x87, 0xFF]] {
             link.transact(cmd).map_err(comm)?;
         }
-        Ok(PeTarget { link, dev, halted: None, running: false, pending: None, iac: [None; 4], dac: None, flash_queue: Default::default(), alg_dir: String::new(), reset_delay_ms: 0, regs: Default::default(), flash_nexus: true })
+        let jtag = jtagc_for(dev.name);
+        let flash = code_flash_for(dev.name);
+        Ok(PeTarget { link, dev, halted: None, running: false, pending: None, iac: [None; 4], dac: None, flash_queue: Default::default(), alg_dir: String::new(), reset_delay_ms: 0, regs: Default::default(), flash_nexus: true, jtag, flash })
     }
 
     fn pins(&mut self, cmds: &[&[u8]]) -> TResult<()> {
@@ -671,18 +729,21 @@ impl Target for PeTarget {
         std::thread::sleep(Duration::from_millis(120));
         self.pins(&[&[0x0F, 0x66, 0x01], &[0x0F, 0x66, 0x00]])?;
         let to_jtagc = [ocmd(rs::NOREG), Scan::DrUpdate];
+        let j = self.jtag;
         let mut s = to_jtagc.to_vec();
-        s.extend([ir(JTAGC_IR_LEN, JTAGC_ONCE), Scan::Reset]);
+        s.extend([ir(j.ir_len, j.once), Scan::Reset]);
         s.extend(to_jtagc.clone());
         self.scan(&s)?;
-        let id =self.scan(&[ir(JTAGC_IR_LEN, JTAGC_IDCODE), dr_zero(32)])?[1].word(0);
+        let id = self.scan(&[ir(j.ir_len, JTAGC_IDCODE), dr_zero(32)])?[1].word(0);
         crate::gdb::vlog!("JTAG IDCODE {id:#010x}");
-        let mut s = vec![ir(JTAGC_IR_LEN, JTAGC_ONCE), ocmd(rs::ENABLE_ONCE)];
-        // Nexus port controller set-up.
-        for v in [0x1FC, 0x1FE] {
-            s.extend(to_jtagc.clone());
-            s.extend([ir(JTAGC_IR_LEN, JTAGC_NPC), ir(4, 0), Scan::Dr(Bits::from_u64(v, 9)), dr_zero(32), Scan::DrUpdate]);
-            s.push(ir(JTAGC_IR_LEN, JTAGC_ONCE));
+        let mut s = vec![ir(j.ir_len, j.once), ocmd(rs::ENABLE_ONCE)];
+        // Nexus port controller set-up (MPC5744P). MPC5748G stays on the Z4 TAP.
+        if let Some(npc) = j.npc {
+            for v in [0x1FC, 0x1FE] {
+                s.extend(to_jtagc.clone());
+                s.extend([ir(j.ir_len, npc), ir(4, 0), Scan::Dr(Bits::from_u64(v, 9)), dr_zero(32), Scan::DrUpdate]);
+                s.push(ir(j.ir_len, j.once));
+            }
         }
         s.extend([ocmd(rs::OCR), dr32(OCR_HALT), ocmd(rs::DBCR0), dr32(DBCR0_EDM), ocmd(rs::DBCR0), dr32(DBCR0_EDM)]);
         self.scan(&s)?;
@@ -994,11 +1055,11 @@ impl PeTarget {
     /// The C55 block masks above were read from an MPC5744P; on any other
     /// device a wrong select mask could erase the wrong blocks, so refuse.
     fn check_code_flash(&self, addr: u32, len: u32) -> TResult<()> {
-        if self.dev.name != "MPC5744P" {
-            return Err(TargetError::Other(format!("flash programming is only implemented for MPC5744P, not {}", self.dev.name)));
-        }
+        let Some(f) = &self.flash else {
+            return Err(TargetError::Other(format!("flash programming is not implemented for {}", self.dev.name)));
+        };
         let end = addr as u64 + len as u64;
-        if addr < c55::CODE_START || end > c55::CODE_END as u64 {
+        if addr < f.start || end > f.end as u64 {
             return Err(TargetError::Memory(addr));
         }
         Ok(())
@@ -1267,16 +1328,20 @@ impl PeTarget {
         // reset() does not re-run the startup script. ECC-init SRAM first so
         // the lockstep checker is not looking at uninitialised memory for the
         // several seconds this erase sits in debug.
+        let flash = self.flash.clone().ok_or_else(|| TargetError::Other(format!("flash programming is not implemented for {}", self.dev.name)))?;
         self.mem_init(0x4000_0000, 0x4005_FFFF)?;
-        for (r, v) in c55::SEL.into_iter().zip(c55::SEL_CODE) {
+        for (r, v) in c55::SEL.into_iter().zip(flash.sel) {
             self.w32(r, v)?;
         }
-        let cfg0 = self.r32(c55::ERASE_CFG0)?;
-        self.w32(c55::ERASE_CFG0, cfg0 | 0x8000_0000)?;
-        self.w32(c55::ERASE_CFG1, 0x80)?;
+        let mut cfg0 = 0;
+        if flash.erase_cfg {
+            cfg0 = self.r32(c55::ERASE_CFG0)?;
+            self.w32(c55::ERASE_CFG0, cfg0 | 0x8000_0000)?;
+            self.w32(c55::ERASE_CFG1, 0x80)?;
+        }
         self.mcr_set(c55::MCR_ERS, 0)?;
         // Interlock write to the main array, then high voltage.
-        self.w32(c55::CODE_START, 0xFFFF_FFFF)?;
+        self.w32(flash.start, 0xFFFF_FFFF)?;
         let r = self.c55_run(c55::MCR_ERS, "erase", Duration::from_secs(60));
         // Clearing the select bits is cleanup. If the erase already failed,
         // that error is the one to report; a dead core would otherwise hide
@@ -1288,7 +1353,7 @@ impl PeTarget {
                 break;
             }
         }
-        if cleanup.is_ok() {
+        if cleanup.is_ok() && flash.erase_cfg {
             cleanup = self.w32(c55::ERASE_CFG0, cfg0);
         }
         r?;
@@ -1412,7 +1477,8 @@ impl PeTarget {
         // still-running SWT resets the part mid-erase.
         self.disable_swt()?;
         self.w32(c55::MCR, c55::MCR_CLEAR_RWE)?;
-        for (r, v) in c55::LOCK.into_iter().zip(c55::LOCKS) {
+        let locks = self.flash.as_ref().map(|f| f.locks).unwrap_or(c55::LOCKS);
+        for (r, v) in c55::LOCK.into_iter().zip(locks) {
             self.w32(r, v)?;
         }
         if self.verify_queued(&runs)? {
@@ -1531,6 +1597,23 @@ impl PeTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mpc5748g_tap_and_code_window() {
+        let j = jtagc_for("MPC5748G");
+        assert_eq!(j.ir_len, 6);
+        assert_eq!(j.once, 0x28);
+        assert!(j.npc.is_none());
+        let p = jtagc_for("MPC5744P");
+        assert_eq!((p.ir_len, p.once, p.npc), (5, 0x1A, Some(0x10)));
+        let f = code_flash_for("MPC5748G").unwrap();
+        assert_eq!((f.start, f.end), (0x00F9_0000, 0x0158_0000));
+        assert_eq!(f.sel, [0xFFC0_3F80, 0, 0xFFFF_FC00, 0]);
+        assert_eq!(f.locks[0] & f.sel[0], 0);
+        assert!(!f.erase_cfg);
+        assert!(code_flash_for("MPC5744P").unwrap().erase_cfg);
+        assert!(code_flash_for("MPC5777C").is_none());
+    }
 
     /// Tokens P&E sends for "read OSR" and "read IDCODE", byte for byte.
     #[test]
