@@ -772,7 +772,18 @@ impl Target for PeTarget {
     }
     fn reset(&mut self, halt: bool) -> TResult<()> {
         // Assert RESET and route the TAP to the OnCE, as P&E does.
-        self.pins(&[&[0x0F, 0x65, 0xFC], &[0x0F, 0x66, 0x04], &[0x0F, 0x87, 0xFF], &[0x0F, 0x65, 0x7C], &[0x0F, 0x65, 0x74]])?;
+        // MPC5748G: a 0x7C here releases RESET long enough for the watchdog to
+        // run. Keep the pin low from the first write. 0x7C and 0x5C wait until
+        // the core is halted and the watchdog is disabled.
+        let hold_through_halt = self.dev.name == "MPC5748G";
+        if hold_through_halt {
+            println!(
+                "Hold the reset button down, then plug in USB, and leave the button down until programming finishes."
+            );
+            self.pins(&[&[0x0F, 0x65, 0xFC], &[0x0F, 0x66, 0x04], &[0x0F, 0x87, 0xFF], &[0x0F, 0x65, 0x74]])?;
+        } else {
+            self.pins(&[&[0x0F, 0x65, 0xFC], &[0x0F, 0x66, 0x04], &[0x0F, 0x87, 0xFF], &[0x0F, 0x65, 0x7C], &[0x0F, 0x65, 0x74]])?;
+        }
         std::thread::sleep(Duration::from_millis(120));
         self.pins(&[&[0x0F, 0x66, 0x01], &[0x0F, 0x66, 0x00]])?;
         let to_jtagc = [ocmd(rs::NOREG), Scan::DrUpdate];
@@ -1594,6 +1605,9 @@ impl PeTarget {
         }
         if self.verify_queued(&runs)? {
             println!("Application verified in memory. No need to reprogram. ");
+            if self.dev.name == "MPC5748G" {
+                println!("Programming finished. The reset button can be released.");
+            }
             return Ok(());
         }
         println!("CMD>EM");
@@ -1626,6 +1640,9 @@ impl PeTarget {
         println!("Programmed.");
         if !self.verify_queued(&runs)? {
             return Err(TargetError::Other("flash verify failed".into()));
+        }
+        if self.dev.name == "MPC5748G" {
+            println!("Programming finished. The reset button can be released.");
         }
         Ok(())
     }
