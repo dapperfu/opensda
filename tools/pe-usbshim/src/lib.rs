@@ -16,6 +16,10 @@
 //! * `PEUSB_SCRIPT` – emulation rules file (see `docs/usbshim.md`).
 //! * `PEUSB_VID`, `PEUSB_PID`, `PEUSB_BCD` – emulated descriptor values (hex).
 //! * `PEUSB_PRODUCT`, `PEUSB_SERIAL`, `PEUSB_MANUFACTURER` – emulated strings.
+//! * `PEUSB_STALL_RELEASE` – path of a gate file. The first `0F 65 7C` (RESET
+//!   release) that follows `0F 65 74` (RESET assert) is held until that file
+//!   exists, or for 900 s. The assert is forwarded immediately, so the probe
+//!   keeps RESET low while a reset button is let go. Unset: no stall.
 
 #![allow(non_camel_case_types, non_snake_case, clippy::missing_safety_doc)]
 
@@ -630,12 +634,52 @@ pub extern "C" fn usb_reset(h: *mut usb_dev_handle) -> c_int {
     if mode() == Mode::Mitm { fwd!("usb_reset", fn(*mut usb_dev_handle) -> c_int, h) } else { 0 }
 }
 
+/// See `PEUSB_STALL_RELEASE` in the module docs. Called before the bytes are
+/// written, so a stalled `0F 65 7C` has not reached the probe yet.
+fn stall_reset_release(data: &[u8]) {
+    let Ok(gate) = std::env::var("PEUSB_STALL_RELEASE") else {
+        return;
+    };
+    if gate.is_empty() || data.len() < 7 || data[0] != 0xAA || data[1] != 0x55 {
+        return;
+    }
+    if data[4] != 0x0F || data[5] != 0x65 {
+        return;
+    }
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    static DID_STALL: AtomicBool = AtomicBool::new(false);
+    match data[6] {
+        0x74 => ARMED.store(true, Ordering::SeqCst),
+        0x7C if ARMED.swap(false, Ordering::SeqCst) && !DID_STALL.swap(true, Ordering::SeqCst) => {
+            log_line(&format!("STALL reset-release until {gate} exists"));
+            let start = Instant::now();
+            let path = std::path::Path::new(&gate);
+            loop {
+                if path.exists() {
+                    log_line("STALL gate open, forwarding reset release");
+                    break;
+                }
+                if start.elapsed() > std::time::Duration::from_secs(900) {
+                    log_line("STALL timed out after 900s, forwarding reset release");
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn do_write(label: &str, h: *mut usb_dev_handle, ep: c_int, bytes: *const c_char, size: c_int, timeout: c_int) -> c_int {
     let data = if bytes.is_null() || size <= 0 {
         &[][..]
     } else {
         unsafe { std::slice::from_raw_parts(bytes as *const u8, size as usize) }
     };
+    if mode() == Mode::Mitm {
+        stall_reset_release(data);
+    }
     let rc = if mode() == Mode::Mitm {
         let s = sym(label);
         if s.is_null() {
