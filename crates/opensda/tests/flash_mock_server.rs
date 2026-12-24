@@ -574,8 +574,8 @@ fn usage_errors_exit_2() {
     assert_eq!(opensda(&["reset", "app.hex"]).status.code(), Some(2));
     assert_eq!(opensda(&["reset", "--no-reset"]).status.code(), Some(2));
     for (cmd, usage) in [
-        ("flash", "opensda flash [OPTIONS] <FILE.hex>"),
-        ("verify", "opensda verify [OPTIONS] <FILE.hex>"),
+        ("flash", "opensda flash [OPTIONS] <FILE>"),
+        ("verify", "opensda verify [OPTIONS] <FILE>"),
         ("erase", "opensda erase [OPTIONS] [RANGE...]"),
         ("reset", "opensda reset [OPTIONS]"),
     ] {

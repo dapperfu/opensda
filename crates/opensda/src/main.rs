@@ -29,8 +29,8 @@ const USAGE: &str = "\
 Usage: opensda <COMMAND> [OPTIONS]
 
 Commands:
-  flash <FILE.hex>   Program an Intel HEX image into the target
-  verify <FILE.hex>  Compare target memory with an Intel HEX image
+  flash <FILE>       Program an Intel HEX or ELF image into the target
+  verify <FILE>      Compare target memory with an Intel HEX or ELF image
   erase [RANGE...]   Erase flash (default: the largest flash region)
   reset              Reset the target and let it run (or --halt)
   help [COMMAND]     Show help for a command
@@ -38,9 +38,12 @@ Commands:
 Run 'opensda help <COMMAND>' for its options.";
 
 const FLASH_HELP: &str = "\
-Usage: opensda flash [OPTIONS] <FILE.hex>
+Usage: opensda flash [OPTIONS] <FILE>
 
-Programs FILE.hex through the GDB server. Bytes in the server's flash
+FILE is Intel HEX, or ELF, which is converted to HEX in memory with
+llvm-objcopy (override the tool with OPENSDA_OBJCOPY).
+
+Programs FILE through the GDB server. Bytes in the server's flash
 regions are sent with vFlashErase/vFlashWrite and committed with
 vFlashDone; RAM gets plain writes. Afterwards the target is reset and
 left running.
@@ -52,10 +55,11 @@ Options:
       --verify              Compare target memory with the image after writing";
 
 const VERIFY_HELP: &str = "\
-Usage: opensda verify [OPTIONS] <FILE.hex>
+Usage: opensda verify [OPTIONS] <FILE>
 
-Compares target memory with FILE.hex without writing anything, using the
-server's qCRC checksums when it has them and reading memory back otherwise.
+Compares target memory with FILE (Intel HEX or ELF) without writing
+anything, using the server's qCRC checksums when it has them and reading
+memory back otherwise.
 Afterwards the target is reset and left running. Exits 1 at the first
 difference.";
 
@@ -251,7 +255,7 @@ fn parse_args(
 
     let one_file = |positional: Vec<String>| -> Result<PathBuf, String> {
         let mut it = positional.into_iter();
-        let file = it.next().ok_or("missing the HEX file")?;
+        let file = it.next().ok_or("missing the HEX or ELF file")?;
         match it.next() {
             Some(extra) => Err(format!("unexpected extra argument '{extra}'")),
             None => Ok(PathBuf::from(file)),
@@ -355,8 +359,13 @@ fn main() -> ExitCode {
 }
 
 fn load_image(path: &Path) -> Result<ihex::Image, Box<dyn Error>> {
-    let text = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let text = String::from_utf8_lossy(&text);
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let bytes = if bytes.starts_with(b"\x7fELF") {
+        elf_to_ihex(&bytes).map_err(|e| format!("{}: {e}", path.display()))?
+    } else {
+        bytes
+    };
+    let text = String::from_utf8_lossy(&bytes);
     let image = ihex::parse(&text).map_err(|e| {
         let hint = if text.trim_start().starts_with(':') {
             ""
@@ -377,6 +386,54 @@ fn load_image(path: &Path) -> Result<ihex::Image, Box<dyn Error>> {
         image.segments.len()
     );
     Ok(image)
+}
+
+/// Converts an ELF image to Intel HEX in memory with `llvm-objcopy -O ihex`,
+/// streaming the ELF on stdin and reading the HEX from stdout. The tool is
+/// `$OPENSDA_OBJCOPY` if set, else the first `llvm-objcopy[-N]` on `PATH`.
+fn elf_to_ihex(elf: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(tool) = std::env::var_os("OPENSDA_OBJCOPY").filter(|s| !s.is_empty()) {
+        candidates.push(tool.to_string_lossy().into_owned());
+    } else {
+        candidates.push("llvm-objcopy".into());
+        candidates.extend((14..=30).rev().map(|v| format!("llvm-objcopy-{v}")));
+    }
+    for tool in &candidates {
+        let child = Command::new(tool)
+            .args(["-O", "ihex", "-", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        let mut child = match child {
+            Ok(c) => c,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("cannot run {tool}: {e}")),
+        };
+        // Feed stdin from a thread so a full stdout pipe cannot deadlock us.
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        let data = elf.to_vec();
+        let writer = std::thread::spawn(move || stdin.write_all(&data));
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("cannot run {tool}: {e}"))?;
+        let _ = writer.join();
+        if !out.status.success() {
+            return Err(format!(
+                "{tool} could not convert the ELF: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        eprintln!("Converted ELF to Intel HEX in memory with {tool}");
+        return Ok(out.stdout);
+    }
+    Err("this is an ELF file, but llvm-objcopy was not found; install LLVM \
+         or set OPENSDA_OBJCOPY to its path"
+        .into())
 }
 
 fn run(a: &Args) -> Result<(), Box<dyn Error>> {
