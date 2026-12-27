@@ -973,6 +973,8 @@ mod tests {
     /// `OPENSDA_GUI_BOARD_IMAGE` to the image the board already holds and
     /// `OPENSDA_SERVER` to the server: the flash is only tried once verify has
     /// passed, so the server finds nothing to change and erases nothing.
+    /// With `OPENSDA_GUI_BOARD_ERASE` set, it then erases all code flash (about
+    /// 5 minutes) and programs the image again.
     #[test]
     #[ignore = "needs a board"]
     fn on_a_board() {
@@ -983,16 +985,34 @@ mod tests {
         h.state_mut().settings.port = opensda::job::DEFAULT_PORT;
         h.state_mut().find_probes();
         wait(&mut h, |a| matches!(a.file, FileState::Ready(..)) && matches!(&a.probes, Some(Ok(p)) if !p.is_empty()));
-        for button in ["Reset", "Verify", "Flash"] {
+        let mut buttons = vec!["Reset", "Verify", "Flash"];
+        let erase = std::env::var_os("OPENSDA_GUI_BOARD_ERASE").is_some();
+        if erase {
+            buttons.extend(["Erase…", "Flash", "Verify"]);
+        }
+        for (i, button) in buttons.into_iter().enumerate() {
             h.get_by_label(button).click();
             h.run_steps(3);
+            if button == "Erase…" {
+                h.get_by_label("Erase code flash").click();
+                h.run_steps(3);
+            }
             assert!(h.state().job.is_some());
-            let limit = Instant::now() + Duration::from_secs(150);
-            while h.state().job.is_some() {
+            let limit = Instant::now() + Duration::from_secs(900);
+            let mut percents = std::collections::BTreeMap::<String, Vec<u64>>::new();
+            while let Some(job) = &h.state().job {
                 assert!(Instant::now() < limit, "{button} timed out");
+                if let Some(p) = job.phases.last().filter(|p| p.total > 0) {
+                    let seen = percents.entry(p.name.clone()).or_default();
+                    let now = p.done * 100 / p.total;
+                    if seen.last() != Some(&now) {
+                        seen.push(now);
+                    }
+                }
                 std::thread::sleep(Duration::from_millis(20));
                 h.step();
             }
+            println!("== step {i}, percentages shown: {percents:?}");
             h.run_steps(3);
             shot(&mut h, &format!("board-{button}"));
             let e = h.state().history.last().unwrap();
