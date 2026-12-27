@@ -30,8 +30,7 @@
 //!   `7C` = released), `0F 66 xx`, `0F 87 xx` and `02 1D xx 00` are part of
 //!   P&E's connect/reset sequence and are replayed as captured.
 
-use super::usbfs::UsbDevice;
-use super::{find_pe_probes, UsbDeviceInfo};
+use super::{find_pe_probes, UsbDevice, UsbDeviceInfo};
 use crate::jtag::{JtagError, Result};
 
 pub const EP_OUT: u8 = 0x02;
@@ -142,13 +141,6 @@ pub fn parse_in(frame: &[u8]) -> Result<Vec<u8>> {
     Ok(frame[4..4 + len].to_vec())
 }
 
-fn read_bcd_device(info: &UsbDeviceInfo) -> u16 {
-    std::fs::read_to_string(info.sysfs_path.join("bcdDevice"))
-        .ok()
-        .and_then(|s| u16::from_str_radix(s.trim(), 16).ok())
-        .unwrap_or(0)
-}
-
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
 }
@@ -169,15 +161,13 @@ pub struct PeLink {
 impl PeLink {
     /// Open the probe, claim its debug interface and read its identity (`01 0B`).
     pub fn open(info: &UsbDeviceInfo, verbose: bool) -> Result<PeLink> {
-        let bcd = read_bcd_device(info);
+        let bcd = info.bcd_device();
         if (0x913..=0x939).contains(&bcd) {
             return Err(JtagError::Protocol(format!(
                 "probe firmware bcdDevice {bcd:04x} uses P&E's alternate (A1) transport, which is not implemented"
             )));
         }
-        let mut dev = UsbDevice::open(info).map_err(|e| {
-            JtagError::Io(format!("{}: {e} (check udev permissions for VID 1357)", info.devnode().display()))
-        })?;
+        let mut dev = UsbDevice::open(info).map_err(|e| JtagError::Io(info.open_error(&e)))?;
         let ifno = debug_interface(info.pid);
         dev.claim_interface(ifno).map_err(|e| JtagError::Io(format!("claim interface {ifno}: {e}")))?;
         let mut link = PeLink {

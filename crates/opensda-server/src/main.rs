@@ -77,7 +77,12 @@ fn open_target(iface: &str, a: &Args, dev: &'static devices::Device) -> Result<B
             }
         }
         Err(e) => {
-            gdb::vlog!("{e}");
+            // On Windows this is usually the missing driver; say so without -v.
+            if cfg!(windows) {
+                eprintln!("{e}");
+            } else {
+                gdb::vlog!("{e}");
+            }
             println!("Error opening selected communication interface ");
             println!("Error - Port not found. ");
             println!(" ");
@@ -295,7 +300,10 @@ fn debug_files(args: &Args, dir: &str) {
         // gdbserverdebug-D-M-YY-HH-MM-SS.out, local time (e.g. 4-12-26-08-45-45).
         let t = unsafe { libc::time(std::ptr::null_mut()) };
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        #[cfg(unix)]
         unsafe { libc::localtime_r(&t, &mut tm) };
+        #[cfg(windows)]
+        unsafe { libc::localtime_s(&mut tm, &t) };
         let name = format!(
             "{dir}/gdbserverdebug-{}-{}-{:02}-{:02}-{:02}-{:02}.out",
             tm.tm_mday,
