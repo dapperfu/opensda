@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 const DEFAULT_PORT: u16 = 7224;
 /// The only part the server lists as verified; override with --device.
 const DEFAULT_DEVICE: &str = "MPC5744P";
-const SERVER_BIN: &str = "opensda-server";
+const SERVER_BIN: &str = if cfg!(windows) { "opensda-server.exe" } else { "opensda-server" };
 const SERVER_START_TIMEOUT: Duration = Duration::from_secs(20);
 const SERVER_LOG_LINES: usize = 40;
 
