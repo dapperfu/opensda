@@ -14,7 +14,8 @@ the DEVKIT-MPC5744P.
 
 ```
 crates/opensda-server/  the GDB server
-crates/opensda/         a flash client: programs, verifies and erases Intel HEX images through the server
+crates/opensda/         a flash client: programs, verifies and erases Intel HEX and ELF images through the server
+crates/opensda-gui/     a window for the same, with progress and a flash history
 packaging/              the Debian package (`make deb`), udev rule and Windows driver script
 tools/pe-usbshim/       a libusb-0.1 stand-in for sniffing or faking OpenSDA USB traffic
 tools/rsp-probe.py      replays a scripted GDB session against any server, writes a transcript
@@ -180,6 +181,38 @@ powerpc-eabivle-objcopy -O ihex app.elf app.hex
 ```bash
 objcopy -I srec -O ihex app.s19 app.hex
 ```
+
+### With the window (opensda-gui)
+
+`opensda-gui` does the same job from a window. Keep `opensda-server` next to it
+(`cargo build --release` puts both in `target/release`), or set its path under
+Advanced.
+
+1. Choose a HEX or ELF build file with **Browse**, from **Recent**, by dropping
+   it on the window, or as the program's argument. The size, address range,
+   CRC-32 and build time are shown, and are read again when you rebuild.
+2. Press **Flash**. The bar and the list under it show each phase: sending,
+   checking what is in flash, erasing, programming and reading back.
+   Percentages for the server's phases need a server started by the window.
+   Erasing has none, because the chip does not report any.
+3. **Verify**, **Reset** and **Erase** do what the `opensda` commands do.
+
+**Cancel** works until the server is told to change the flash. After that,
+stopping would leave the board without an application, so it is disabled, and
+the window will not close until the job is done.
+
+The **Log** tab shows the client's and server's messages. The **History** tab
+keeps every flash, verify, erase and reset with its time, result, file, CRC-32
+and full log. It is stored as one JSON object per line in
+`%APPDATA%\opensda\flash-history.jsonl` on Windows and
+`~/.local/share/opensda/flash-history.jsonl` on Linux (`OPENSDA_GUI_DATA`
+overrides the directory).
+
+It has been run on Windows only, and it is not in the Debian package.
+`cargo test -p opensda-gui` tests it without a board.
+
+ELF files are converted with `llvm-objcopy` when it is on `PATH`; otherwise
+`opensda` and `opensda-gui` read the file's loadable sections themselves.
 
 ### With GDB and the server
 
