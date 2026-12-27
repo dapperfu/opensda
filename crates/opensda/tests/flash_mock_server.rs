@@ -765,17 +765,19 @@ fn a_server_that_never_answers_fails_fast() {
     let addr = l.local_addr().unwrap().to_string();
     let t = thread::spawn(move || {
         let (sock, _) = l.accept().unwrap();
+        let accepted = Instant::now();
         thread::sleep(Duration::from_secs(3));
         drop(sock);
+        accepted
     });
     let file = write_hex("silent.hex", &ihex(&image()));
-    let t0 = Instant::now();
     let out = opensda(&["flash", file.to_str().unwrap(), "-s", &addr, "--timeout", "1"]);
     let stderr = stderr_of(&out);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("did not answer within 1s"), "{stderr}");
-    assert!(t0.elapsed() < Duration::from_secs(3));
-    t.join().unwrap();
+    // Timed from the connection: Windows can take seconds to start a new .exe.
+    let finished = Instant::now();
+    assert!(finished - t.join().unwrap() < Duration::from_secs(3));
 }
 
 #[test]
