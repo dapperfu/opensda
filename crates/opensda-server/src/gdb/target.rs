@@ -117,6 +117,8 @@ pub trait Target {
     fn flash_done(&mut self) -> TResult<()> {
         Ok(())
     }
+    /// The session ended before `flash_done`; drop any buffered data.
+    fn flash_abort(&mut self) {}
 
     /// Insert a breakpoint/watchpoint. `len` is GDB's kind/length field.
     fn add_breakpoint(&mut self, kind: BpKind, addr: u32, len: u32) -> TResult<()>;
@@ -210,6 +212,9 @@ impl Target for SharedTarget {
     }
     fn flash_done(&mut self) -> TResult<()> {
         self.lock().flash_done()
+    }
+    fn flash_abort(&mut self) {
+        self.lock().flash_abort()
     }
     fn add_breakpoint(&mut self, k: BpKind, a: u32, l: u32) -> TResult<()> {
         self.lock().add_breakpoint(k, a, l)

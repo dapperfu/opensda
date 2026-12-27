@@ -118,6 +118,9 @@ impl Target for FakeTarget {
         self.flash_done_calls += 1;
         Ok(())
     }
+    fn flash_abort(&mut self) {
+        self.log.push("flash abort".to_string());
+    }
     fn add_breakpoint(&mut self, kind: BpKind, addr: u32, _len: u32) -> TResult<()> {
         self.bps.insert((kind, addr));
         Ok(())

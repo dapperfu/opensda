@@ -174,6 +174,16 @@ impl<'a, C: Conn> Session<'a, C> {
 
     /// Run until GDB detaches, kills or disconnects.
     pub fn run(mut self) -> io::Result<SessionEnd> {
+        let end = self.serve();
+        // A client that left between vFlashWrite and vFlashDone gave up on
+        // that image; its data must not end up in the next session's.
+        if self.flashing {
+            self.target.flash_abort();
+        }
+        end
+    }
+
+    fn serve(&mut self) -> io::Result<SessionEnd> {
         loop {
             let pkt = match self.io.recv(None) {
                 Ok(Incoming::Packet(p)) => p,
@@ -827,6 +837,16 @@ mod tests {
         );
         assert_eq!(r, ["E03", "OK", "OK", "OK", "112223FF", "E01", "E03"]);
         assert_eq!(t.flash_done_calls, 1);
+        assert!(!t.log.contains(&"flash abort".to_string()));
+    }
+
+    #[test]
+    fn flash_data_is_dropped_when_the_session_ends_before_done() {
+        let mut t = FakeTarget::new();
+        t.flash = vec![(0xf9_8000, 0x26_8000)];
+        session(&mut t, &[b"vFlashErase:00f98000,00000800", b"vFlashWrite:f98000:\x11"]);
+        assert_eq!(t.flash_done_calls, 0);
+        assert!(t.log.contains(&"flash abort".to_string()));
     }
 
     #[test]

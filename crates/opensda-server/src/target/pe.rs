@@ -1049,6 +1049,10 @@ impl Target for PeTarget {
         r
     }
 
+    fn flash_abort(&mut self) {
+        self.flash_queue.clear();
+    }
+
     fn is_running(&self) -> bool {
         self.running
     }
@@ -1310,14 +1314,24 @@ impl PeTarget {
 
     /// P&E's `VC`: compare every queued run with the device. Returns whether
     /// all match; prints like P&E, stopping at the first mismatch.
-    fn verify_queued(&mut self, runs: &[(u32, Vec<u8>)]) -> TResult<bool> {
+    fn verify_queued(&mut self, runs: &[(u32, Vec<u8>)], phase: &str) -> TResult<bool> {
         println!("CMD>VC");
         println!("Verifying object file CRC-16 to device ranges ... ");
         let mut all = Vec::new();
+        let total = runs.iter().map(|(_, d)| d.len()).sum();
+        let mut done = 0;
+        crate::gdb::progress(phase, 0, total);
         for (a, d) in runs {
             println!("   block {:08X}-{:08X} ... ", a, a + d.len() as u32 - 1);
             let mut dev = vec![0u8; d.len()];
-            self.read_for_verify(*a, &mut dev)?;
+            // In chunks (about half a second each) only to report progress.
+            let mut at = *a;
+            for chunk in dev.chunks_mut(0x4000) {
+                self.read_for_verify(at, chunk)?;
+                at += chunk.len() as u32;
+                done += chunk.len();
+                crate::gdb::progress(phase, done, total);
+            }
             if &dev != d {
                 println!("Calculated CRC-16 does not match block. (File = ${:04X}, Device = ${:04X}) ", crc16(d), crc16(&dev));
                 println!(" ");
@@ -1554,13 +1568,14 @@ impl PeTarget {
         for (r, v) in c55::LOCK.into_iter().zip(locks) {
             self.w32(r, v)?;
         }
-        if self.verify_queued(&runs)? {
+        if self.verify_queued(&runs, "check")? {
             println!("Application verified in memory. No need to reprogram. ");
             return Ok(());
         }
         println!("CMD>EM");
         println!(" ");
         println!("Erasing.");
+        crate::gdb::progress("erase", 0, 0);
         self.erase_code_module()?;
         println!("Module has been erased.");
         println!("CMD>PM");
@@ -1577,16 +1592,21 @@ impl PeTarget {
             e.0 = e.0.min(a & !7);
             e.1 = e.1.max((a & !7) + 8);
         }
-        for (_, (start, end)) in blocks {
+        let total = blocks.len();
+        crate::gdb::progress("program", 0, total);
+        for (i, (_, (start, end))) in blocks.into_iter().enumerate() {
             let data: Vec<u8> =
                 (start..end).map(|a| self.flash_queue.get(&a).copied().unwrap_or(0xFF)).collect();
             if data.iter().any(|&b| b != 0xFF) {
                 self.program_block(start, &data)?;
             }
+            if (i + 1) % 16 == 0 || i + 1 == total {
+                crate::gdb::progress("program", i + 1, total);
+            }
         }
         println!(". ");
         println!("Programmed.");
-        if !self.verify_queued(&runs)? {
+        if !self.verify_queued(&runs, "verify")? {
             return Err(TargetError::Other("flash verify failed".into()));
         }
         if self.dev.name == "MPC5748G" {
