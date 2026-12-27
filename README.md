@@ -15,7 +15,7 @@ the DEVKIT-MPC5744P.
 ```
 crates/opensda-server/  the GDB server
 crates/opensda/         a flash client: programs, verifies and erases Intel HEX images through the server
-packaging/              the Debian package: build script, udev rule (`make deb`)
+packaging/              the Debian package (`make deb`), udev rule and Windows driver script
 tools/pe-usbshim/       a libusb-0.1 stand-in for sniffing or faking OpenSDA USB traffic
 tools/rsp-probe.py      replays a scripted GDB session against any server, writes a transcript
 tools/rsp-mitm.py       logs a live GDB <-> server session
@@ -60,10 +60,36 @@ cargo build --release
 ```
 
 On Linux, talking to the probe needs read/write access to the USB device
-(vendor ID `1357`). The usual fix is a udev rule.
+(vendor ID `1357`). The usual fix is a udev rule. On Windows, bind the WinUSB
+driver once; see [Windows](#windows).
 
 This builds both programs into `target/release/`: the server
 `opensda-server` and the client `opensda`.
+
+### Windows
+
+Build with the MSVC Rust toolchain and the same `cargo build --release`. Then,
+with the board plugged in, bind Windows' own WinUSB driver to the probe's debug
+interface. This is needed once per probe and asks for administrator rights:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\install-driver.ps1
+```
+
+The driver is the Microsoft-signed one that ships with Windows, so nothing is
+downloaded. Add `-DryRun` to see what it would change. If P&E's own driver is
+already installed the script leaves it alone; `-Force` replaces it, and P&E's
+tools then stop seeing the probe. A WinUSB driver bound with Zadig to
+interface 2 works as well.
+
+Check that the probe answers:
+
+```powershell
+target\release\opensda-server.exe -showhardware
+```
+
+The commands below are the same on Windows, with `target\release\opensda.exe`.
+`tools/pe-usbshim` and `tools/parity/run.sh` are for Linux only.
 
 ### Debian package
 
