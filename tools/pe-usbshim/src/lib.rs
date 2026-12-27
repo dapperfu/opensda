@@ -21,6 +21,8 @@
 //!   exists, or for 900 s. The assert is forwarded immediately, so the probe
 //!   keeps RESET low while a reset button is let go. Unset: no stall.
 
+// Interposes on Linux host tools; an empty library elsewhere.
+#![cfg(target_os = "linux")]
 #![allow(non_camel_case_types, non_snake_case, clippy::missing_safety_doc)]
 
 use libc::{c_char, c_int, c_uint, c_void, size_t};
