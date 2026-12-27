@@ -67,6 +67,13 @@ pub struct Client {
     trace: bool,
 }
 
+/// Longest wait for `vFlashDone`: the reply timeout plus a second for every
+/// 4 KiB sent. opensda-server reads the data back at about 26 KiB/s, both
+/// before erasing and after programming.
+fn flash_done_timeout(reply_timeout: Duration, bytes: u64) -> Duration {
+    reply_timeout + Duration::from_secs(bytes.div_ceil(4096))
+}
+
 impl Client {
     /// Connect to `addr` (`host:port`) and run the GDB connection handshake.
     pub fn connect(addr: &str, reply_timeout: Duration, trace: bool) -> Result<Client> {
@@ -474,8 +481,16 @@ impl Client {
         Ok(())
     }
 
-    pub fn flash_done(&mut self) -> Result<()> {
-        self.request_ok(b"vFlashDone", "finishing the flash write")
+    /// Finish a flash operation that sent `bytes` of data. A server may do all
+    /// the reading, erasing and programming before it answers, so the wait
+    /// grows with `bytes`.
+    pub fn flash_done(&mut self, bytes: u64) -> Result<()> {
+        let normal = self.reader.get_ref().read_timeout()?;
+        let wait = normal.map(|t| flash_done_timeout(t, bytes));
+        self.reader.get_ref().set_read_timeout(wait)?;
+        let r = self.request_ok(b"vFlashDone", "finishing the flash write");
+        self.reader.get_ref().set_read_timeout(normal)?;
+        r
     }
 
     /// Detach so the target runs freely. A server that closes the
@@ -672,6 +687,15 @@ pub fn gdb_crc32(data: &[u8], mut crc: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flash_done_wait_grows_with_the_data() {
+        let t = Duration::from_secs(120);
+        assert_eq!(flash_done_timeout(t, 0), t);
+        // MPC5744P code flash: two reads at 26 KiB/s plus a 40 s erase.
+        let flash = 0x26_8000;
+        assert!(flash_done_timeout(t, flash) > Duration::from_secs(2 * flash / (26 * 1024) + 40));
+    }
 
     #[test]
     fn reads_use_the_reply_timeout_after_the_handshake() {

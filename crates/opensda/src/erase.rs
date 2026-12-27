@@ -148,7 +148,7 @@ pub fn run(client: &mut Client, ranges: &[Range], opts: &Options) -> Result<()> 
         eprintln!("Erasing {s} ({})", flash::human(s.len()));
     }
 
-    let total = spans.iter().map(|s| s.len() as usize).sum();
+    let total: usize = spans.iter().map(|s| s.len() as usize).sum();
     let mut p = Progress::new("Sending", total, opts.verbose);
     for s in &spans {
         client.flash_erase(s.start, s.len())?;
@@ -163,7 +163,7 @@ pub fn run(client: &mut Client, ranges: &[Range], opts: &Options) -> Result<()> 
         }
     }
     p.finish();
-    flash::commit(client, "Erasing")?;
+    flash::commit(client, "Erasing", total as u64)?;
 
     blank_check(client, &spans, opts)
 }

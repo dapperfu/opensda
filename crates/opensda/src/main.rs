@@ -74,7 +74,7 @@ target is reset.
 
 Besides the erase request, the range is written with 0xFF: opensda-server
 defers erasing otherwise and would erase nothing. It erases the whole flash
-module whenever any of the range is not blank, which can take about 100 s
+module whenever any of the range is not blank, which can take about 5 min
 for the MPC5744P code flash.
 
 Options:
@@ -107,7 +107,8 @@ Server options:
       --server-arg <ARG>    Extra argument for a started server (repeatable)
       --no-reset            Do not reset; leave the target halted
       --reset-cmd <CMD>     Monitor command that resets the target [default: reset]
-      --timeout <SECS>      Longest wait for one server reply [default: 120]
+      --timeout <SECS>      Longest wait for one server reply [default: 120];
+                            erasing and programming get 1 s more per 4 KiB
   -v, --verbose             Show protocol packets and server output
   -h, --help                Show this help";
 

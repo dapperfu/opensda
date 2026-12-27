@@ -264,13 +264,13 @@ impl Progress {
 /// Send `vFlashDone` and report how long it took. Servers such as P&E's
 /// queue every `vFlashErase`/`vFlashWrite` and do all the erasing and
 /// programming here, so this is usually the slow step.
-pub fn commit(client: &mut Client, label: &str) -> Result<()> {
+pub fn commit(client: &mut Client, label: &str, bytes: u64) -> Result<()> {
     let live = std::io::stderr().is_terminal();
     if live {
         eprint!("{label:<12} ...");
     }
     let start = Instant::now();
-    let r = client.flash_done();
+    let r = client.flash_done(bytes);
     if live {
         // Keep an error message off the "..." line.
         eprint!("{}", if r.is_ok() { "\r" } else { "\n" });
@@ -359,7 +359,7 @@ pub fn run(client: &mut Client, image: &Image, opts: &Options) -> Result<()> {
                 eprintln!("erase request 0x{addr:08X}..0x{:08X}", addr + len);
             }
         }
-        let total = plan.flash.iter().map(|(_, d)| d.len()).sum();
+        let total: usize = plan.flash.iter().map(|(_, d)| d.len()).sum();
         let mut p = Progress::new("Sending", total, opts.verbose);
         for &(addr, len) in &plan.erase {
             client.flash_erase(addr, len)?;
@@ -368,7 +368,7 @@ pub fn run(client: &mut Client, image: &Image, opts: &Options) -> Result<()> {
             client.flash_write(addr, data, &mut |n| p.add(n))?;
         }
         p.finish();
-        commit(client, "Programming")?;
+        commit(client, "Programming", total as u64)?;
     }
 
     if opts.verify {
