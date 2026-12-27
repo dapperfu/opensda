@@ -113,7 +113,9 @@ impl Client {
             }
             r => r?,
         }
-        client.writer.set_read_timeout(Some(reply_timeout))?;
+        // Set it on the socket that is read: on Windows a cloned socket keeps
+        // its own timeout.
+        client.reader.get_ref().set_read_timeout(Some(reply_timeout))?;
         Ok(client)
     }
 
@@ -670,6 +672,28 @@ pub fn gdb_crc32(data: &[u8], mut crc: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_use_the_reply_timeout_after_the_handshake() {
+        use std::io::Read;
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            // Answer every packet with "unsupported".
+            while let Ok(n) = s.read(&mut buf) {
+                if n == 0 || (buf[..n].contains(&b'$') && s.write_all(b"+$#00").is_err()) {
+                    break;
+                }
+            }
+        });
+        let reply = HANDSHAKE_TIMEOUT * 3;
+        let c = Client::connect(&addr, reply, false).unwrap();
+        assert_eq!(c.reader.get_ref().read_timeout().unwrap(), Some(reply));
+        drop(c);
+        server.join().unwrap();
+    }
 
     #[test]
     fn escapes_and_unescapes_special_bytes() {
