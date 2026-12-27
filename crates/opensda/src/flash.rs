@@ -10,6 +10,7 @@ use std::io::IsTerminal;
 use std::time::Instant;
 
 use crate::ihex::Image;
+use crate::report::{self, say, Event};
 use crate::rsp::{self, Client};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -204,17 +205,20 @@ pub struct Progress {
     done: usize,
     shown: Option<usize>,
     live: bool,
+    reporter: Option<report::Reporter>,
     start: Instant,
 }
 
 impl Progress {
     pub fn new(label: &'static str, total: usize, quiet_live: bool) -> Self {
+        let reporter = report::current();
         let mut p = Progress {
             label,
             total,
             done: 0,
             shown: None,
-            live: !quiet_live && std::io::stderr().is_terminal(),
+            live: reporter.is_some() || (!quiet_live && std::io::stderr().is_terminal()),
+            reporter,
             start: Instant::now(),
         };
         p.add(0);
@@ -229,7 +233,14 @@ impl Progress {
         let pct = (self.done * 100).checked_div(self.total).unwrap_or(100);
         if self.shown != Some(pct) {
             self.shown = Some(pct);
-            eprint!("\r{:<12} {pct:3}%", self.label);
+            match &self.reporter {
+                Some(r) => r.emit(Event::Progress {
+                    phase: self.label.to_string(),
+                    done: self.done as u64,
+                    total: self.total as u64,
+                }),
+                None => eprint!("\r{:<12} {pct:3}%", self.label),
+            }
         }
     }
 
@@ -245,7 +256,7 @@ impl Progress {
         } else {
             0.0
         };
-        if self.live {
+        if self.live && self.reporter.is_none() {
             eprint!("\r");
         }
         let note = if note.is_empty() {
@@ -253,7 +264,7 @@ impl Progress {
         } else {
             format!(", {note}")
         };
-        eprintln!(
+        say!(
             "{:<12} 100%  {} in {secs:.1}s ({rate:.1} KiB/s{note})",
             self.label,
             human(self.total as u64)
@@ -265,7 +276,13 @@ impl Progress {
 /// queue every `vFlashErase`/`vFlashWrite` and do all the erasing and
 /// programming here, so this is usually the slow step.
 pub fn commit(client: &mut Client, label: &str, bytes: u64) -> Result<()> {
-    let live = std::io::stderr().is_terminal();
+    report::commit()?;
+    let reporter = report::current();
+    if let Some(r) = &reporter {
+        // The server's own progress, when it sends any, takes over from here.
+        r.emit(Event::Progress { phase: label.to_string(), done: 0, total: 0 });
+    }
+    let live = reporter.is_none() && std::io::stderr().is_terminal();
     if live {
         eprint!("{label:<12} ...");
     }
@@ -276,7 +293,7 @@ pub fn commit(client: &mut Client, label: &str, bytes: u64) -> Result<()> {
         eprint!("{}", if r.is_ok() { "\r" } else { "\n" });
     }
     r?;
-    eprintln!("{label:<12} done in {:.1}s", start.elapsed().as_secs_f64());
+    say!("{label:<12} done in {:.1}s", start.elapsed().as_secs_f64());
     Ok(())
 }
 
@@ -303,7 +320,7 @@ pub fn read_memory_map(client: &mut Client, verbose: bool) -> Result<Option<Vec<
     let regions = parse_memory_map(&xml).map_err(|e| format!("bad memory map from server: {e}"))?;
     if verbose {
         for r in &regions {
-            eprintln!(
+            say!(
                 "memory map: {:?} 0x{:08X}..0x{:08X}{}",
                 r.kind,
                 r.start,
@@ -321,7 +338,7 @@ pub fn read_memory_map(client: &mut Client, verbose: bool) -> Result<Option<Vec<
 pub fn run(client: &mut Client, image: &Image, opts: &Options) -> Result<()> {
     let map = read_memory_map(client, opts.verbose)?;
     if map.is_none() {
-        eprintln!(
+        say!(
             "warning: the server sent no memory map; using plain memory writes \
              (the server must program flash on its own)"
         );
@@ -329,7 +346,7 @@ pub fn run(client: &mut Client, image: &Image, opts: &Options) -> Result<()> {
 
     let plan = plan(image, map.as_deref())?;
     if plan.unaligned_erase {
-        eprintln!(
+        say!(
             "warning: a flash region has no block size; erasing only the bytes being written"
         );
     }
@@ -343,6 +360,7 @@ pub fn run(client: &mut Client, image: &Image, opts: &Options) -> Result<()> {
         };
         let mut p = Progress::new(label, total, opts.verbose);
         for &(addr, data) in &plan.ram {
+            report::check()?;
             client.write_memory(addr, data, &mut |n| p.add(n))?;
         }
         p.finish();
@@ -356,7 +374,7 @@ pub fn run(client: &mut Client, image: &Image, opts: &Options) -> Result<()> {
         // sending, then the wait for vFlashDone.
         if opts.verbose {
             for &(addr, len) in &plan.erase {
-                eprintln!("erase request 0x{addr:08X}..0x{:08X}", addr + len);
+                say!("erase request 0x{addr:08X}..0x{:08X}", addr + len);
             }
         }
         let total: usize = plan.flash.iter().map(|(_, d)| d.len()).sum();
@@ -365,6 +383,7 @@ pub fn run(client: &mut Client, image: &Image, opts: &Options) -> Result<()> {
             client.flash_erase(addr, len)?;
         }
         for &(addr, data) in &plan.flash {
+            report::check()?;
             client.flash_write(addr, data, &mut |n| p.add(n))?;
         }
         p.finish();
@@ -381,11 +400,11 @@ pub fn run(client: &mut Client, image: &Image, opts: &Options) -> Result<()> {
 /// and detach so it runs, or leave it halted when `reset_cmd` is `None`.
 pub fn finish(client: &mut Client, reset_cmd: Option<&str>) -> Result<()> {
     let Some(cmd) = reset_cmd else {
-        eprintln!("Target left halted");
+        say!("Target left halted");
         return Ok(());
     };
     if !reset(client, cmd)? {
-        eprintln!("warning: the server does not support monitor commands; target not reset");
+        say!("warning: the server does not support monitor commands; target not reset");
     }
     client.detach()?;
     Ok(())
@@ -403,9 +422,9 @@ pub fn reset(client: &mut Client, cmd: &str) -> Result<bool> {
         return Err(format!("monitor {cmd} failed: {out}").into());
     }
     if !out.is_empty() {
-        eprintln!("{out}");
+        say!("{out}");
     }
-    eprintln!("Reset target (monitor {cmd})");
+    say!("Reset target (monitor {cmd})");
     Ok(true)
 }
 
@@ -418,6 +437,9 @@ fn monitor_failed(out: &str) -> bool {
         .iter()
         .any(|p| lower.starts_with(p))
 }
+
+/// Bytes read back at a time by `verify`, so that progress moves.
+const VERIFY_CHUNK: usize = 4096;
 
 /// Compare target memory with `image`: by `qCRC` when the server computes
 /// it, otherwise by reading memory back.
@@ -446,17 +468,20 @@ pub fn verify(client: &mut Client, image: &Image, verbose: bool) -> Result<()> {
             }
         }
         read_back = true;
-        let got = client.read_memory(addr, seg.data.len())?;
-        if let Some(i) = got.iter().zip(&seg.data).position(|(a, b)| a != b) {
-            return Err(format!(
-                "verify failed at 0x{:08X}: read 0x{:02X}, expected 0x{:02X}",
-                addr + i as u64,
-                got[i],
-                seg.data[i]
-            )
-            .into());
+        for (addr, want) in (addr..).step_by(VERIFY_CHUNK).zip(seg.data.chunks(VERIFY_CHUNK)) {
+            report::check()?;
+            let got = client.read_memory(addr, want.len())?;
+            if let Some(i) = got.iter().zip(want).position(|(a, b)| a != b) {
+                return Err(format!(
+                    "verify failed at 0x{:08X}: read 0x{:02X}, expected 0x{:02X}",
+                    addr + i as u64,
+                    got[i],
+                    want[i]
+                )
+                .into());
+            }
+            p.add(want.len());
         }
-        p.add(seg.data.len());
     }
     p.finish_with(if read_back { "read back" } else { "qCRC" });
     Ok(())

@@ -19,6 +19,7 @@ use std::error::Error;
 use std::fmt;
 
 use crate::flash::{self, Kind, Progress, Region};
+use crate::report::{self, say};
 use crate::rsp::{self, Client};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -138,14 +139,14 @@ pub fn run(client: &mut Client, ranges: &[Range], opts: &Options) -> Result<()> 
     )?;
     let requested = if ranges.is_empty() {
         let r = default_range(&map).ok_or("the server's memory map has no flash")?;
-        eprintln!("No range given: erasing the largest flash region, {r}");
+        say!("No range given: erasing the largest flash region, {r}");
         vec![r]
     } else {
         ranges.to_vec()
     };
     let spans = plan(&map, &requested)?;
     for s in &spans {
-        eprintln!("Erasing {s} ({})", flash::human(s.len()));
+        say!("Erasing {s} ({})", flash::human(s.len()));
     }
 
     let total: usize = spans.iter().map(|s| s.len() as usize).sum();
@@ -157,6 +158,7 @@ pub fn run(client: &mut Client, ranges: &[Range], opts: &Options) -> Result<()> 
     for s in &spans {
         let mut addr = s.start;
         while addr < s.end {
+            report::check()?;
             let n = (s.end - addr).min(ff.len() as u64) as usize;
             client.flash_write(addr, &ff[..n], &mut |k| p.add(k))?;
             addr += n as u64;
@@ -233,7 +235,7 @@ fn blank_check(client: &mut Client, spans: &[Range], opts: &Options) -> Result<(
         }
     }
     if crc_supported {
-        eprintln!("Blank check  ok (qCRC of every byte)");
+        say!("Blank check  ok (qCRC of every byte)");
         return Ok(());
     }
 

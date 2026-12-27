@@ -12,6 +12,8 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
+use crate::report::say;
+
 /// GDB's assumption when the server does not report `PacketSize`.
 const DEFAULT_PACKET_SIZE: usize = 400;
 /// Retransmissions of one packet after a NAK before giving up.
@@ -171,7 +173,7 @@ impl Client {
 
     fn send_packet(&mut self, payload: &[u8]) -> Result<()> {
         if self.trace {
-            eprintln!("-> {}", printable(payload));
+            say!("-> {}", printable(payload));
         }
         let sum = payload.iter().fold(0u8, |a, &b| a.wrapping_add(b));
         let mut frame = Vec::with_capacity(payload.len() + 4);
@@ -260,7 +262,7 @@ impl Client {
             }
             let body = expand_rle(&body)?;
             if self.trace {
-                eprintln!("<- {}", printable(&body));
+                say!("<- {}", printable(&body));
             }
             return Ok(body);
         }
@@ -356,7 +358,7 @@ impl Client {
             .and_then(|h| std::str::from_utf8(h).ok())
             .and_then(|h| u32::from_str_radix(h, 16).ok());
         if crc.is_none() && self.trace {
-            eprintln!("qCRC answered {}; treating it as unsupported", printable(&r));
+            say!("qCRC answered {}; treating it as unsupported", printable(&r));
         }
         Ok(crc)
     }

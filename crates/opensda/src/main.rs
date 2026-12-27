@@ -5,25 +5,12 @@
 //! `opensda-server`, so no GDB is needed. It uses a server already listening
 //! on the port, or starts one and stops it afterwards.
 
-mod erase;
-mod flash;
-mod ihex;
-mod rsp;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
 
-use std::collections::VecDeque;
-use std::error::Error;
-use std::io::{BufRead, BufReader, Read};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-const DEFAULT_PORT: u16 = 7224;
-/// The only part the server lists as verified; override with --device.
-const DEFAULT_DEVICE: &str = "MPC5744P";
-const SERVER_BIN: &str = if cfg!(windows) { "opensda-server.exe" } else { "opensda-server" };
-const SERVER_START_TIMEOUT: Duration = Duration::from_secs(20);
-const SERVER_LOG_LINES: usize = 40;
+use opensda::erase;
+use opensda::job::{self, Args, Cmd, DEFAULT_DEVICE, DEFAULT_PORT};
 
 const USAGE: &str = "\
 Usage: opensda <COMMAND> [OPTIONS]
@@ -41,7 +28,8 @@ const FLASH_HELP: &str = "\
 Usage: opensda flash [OPTIONS] <FILE>
 
 FILE is Intel HEX, or ELF, which is converted to HEX in memory with
-llvm-objcopy (override the tool with OPENSDA_OBJCOPY).
+llvm-objcopy (override the tool with OPENSDA_OBJCOPY). Without that tool,
+the ELF file's loadable sections are read directly.
 
 Programs FILE through the GDB server. Bytes in the server's flash
 regions are sent with vFlashErase/vFlashWrite and committed with
@@ -121,39 +109,6 @@ fn help(cmd: &str) -> Option<String> {
         _ => return None,
     };
     Some(format!("{text}\n\n{SERVER_HELP}"))
-}
-
-#[derive(Debug, PartialEq)]
-enum Cmd {
-    Flash { file: PathBuf, verify: bool },
-    Verify { file: PathBuf },
-    Erase { ranges: Vec<erase::Range>, full_check: bool },
-    Reset { halt: bool },
-}
-
-impl Cmd {
-    fn name(&self) -> &'static str {
-        match self {
-            Cmd::Flash { .. } => "flash",
-            Cmd::Verify { .. } => "verify",
-            Cmd::Erase { .. } => "erase",
-            Cmd::Reset { .. } => "reset",
-        }
-    }
-}
-
-#[derive(Debug, PartialEq)]
-struct Args {
-    cmd: Cmd,
-    server: Option<String>,
-    port: u16,
-    device: String,
-    server_bin: Option<PathBuf>,
-    server_args: Vec<String>,
-    /// Monitor command that resets the target; `None` leaves it halted.
-    reset_cmd: Option<String>,
-    timeout: Duration,
-    verbose: bool,
 }
 
 /// Parse the arguments after the command name. `Ok(None)` means help was
@@ -339,7 +294,7 @@ fn main() -> ExitCode {
                     println!("{help}");
                     ExitCode::SUCCESS
                 }
-                Ok(Some(a)) => match run(&a) {
+                Ok(Some(a)) => match job::run(&a) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(e) => {
                         eprintln!("opensda: error: {e}");
@@ -357,322 +312,6 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
-}
-
-fn load_image(path: &Path) -> Result<ihex::Image, Box<dyn Error>> {
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let bytes = if bytes.starts_with(b"\x7fELF") {
-        elf_to_ihex(&bytes).map_err(|e| format!("{}: {e}", path.display()))?
-    } else {
-        bytes
-    };
-    let text = String::from_utf8_lossy(&bytes);
-    let image = ihex::parse(&text).map_err(|e| {
-        let hint = if text.trim_start().starts_with(':') {
-            ""
-        } else {
-            " (is this an Intel HEX file?)"
-        };
-        format!("{}: {e}{hint}", path.display())
-    })?;
-    if image.segments.is_empty() {
-        return Err(format!("{}: the file contains no data", path.display()).into());
-    }
-    let lo = image.segments.first().map(|s| s.addr as u64).unwrap_or(0);
-    let hi = image.segments.last().map(|s| s.end()).unwrap_or(0);
-    eprintln!(
-        "Image {}: {} bytes in {} segment(s), 0x{lo:08X}..0x{hi:08X}",
-        path.display(),
-        image.total_bytes(),
-        image.segments.len()
-    );
-    Ok(image)
-}
-
-/// Converts an ELF image to Intel HEX in memory with `llvm-objcopy -O ihex`,
-/// streaming the ELF on stdin and reading the HEX from stdout. The tool is
-/// `$OPENSDA_OBJCOPY` if set, else the first `llvm-objcopy[-N]` on `PATH`.
-fn elf_to_ihex(elf: &[u8]) -> Result<Vec<u8>, String> {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
-    let mut candidates: Vec<String> = Vec::new();
-    if let Some(tool) = std::env::var_os("OPENSDA_OBJCOPY").filter(|s| !s.is_empty()) {
-        candidates.push(tool.to_string_lossy().into_owned());
-    } else {
-        candidates.push("llvm-objcopy".into());
-        candidates.extend((14..=30).rev().map(|v| format!("llvm-objcopy-{v}")));
-    }
-    for tool in &candidates {
-        let child = Command::new(tool)
-            .args(["-O", "ihex", "-", "-"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn();
-        let mut child = match child {
-            Ok(c) => c,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(format!("cannot run {tool}: {e}")),
-        };
-        // Feed stdin from a thread so a full stdout pipe cannot deadlock us.
-        let mut stdin = child.stdin.take().expect("piped stdin");
-        let data = elf.to_vec();
-        let writer = std::thread::spawn(move || stdin.write_all(&data));
-        let out = child
-            .wait_with_output()
-            .map_err(|e| format!("cannot run {tool}: {e}"))?;
-        let _ = writer.join();
-        if !out.status.success() {
-            return Err(format!(
-                "{tool} could not convert the ELF: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
-        }
-        eprintln!("Converted ELF to Intel HEX in memory with {tool}");
-        return Ok(out.stdout);
-    }
-    Err("this is an ELF file, but llvm-objcopy was not found; install LLVM \
-         or set OPENSDA_OBJCOPY to its path"
-        .into())
-}
-
-fn run(a: &Args) -> Result<(), Box<dyn Error>> {
-    // Read and check the image before touching the target.
-    let image = match &a.cmd {
-        Cmd::Flash { file, .. } | Cmd::Verify { file } => Some(load_image(file)?),
-        Cmd::Erase { .. } | Cmd::Reset { .. } => None,
-    };
-
-    let (mut client, mut server) = match &a.server {
-        Some(addr) => {
-            let c = rsp::Client::connect(addr, a.timeout, a.verbose)
-                .map_err(|e| format!("cannot use the GDB server at {addr}: {e}"))?;
-            (c, None)
-        }
-        None => connect_or_start(a)?,
-    };
-
-    let mut session = || -> Result<(), Box<dyn Error>> {
-        match (&a.cmd, &image) {
-            (Cmd::Flash { verify, .. }, Some(image)) => flash::run(
-                &mut client,
-                image,
-                &flash::Options {
-                    verify: *verify,
-                    verbose: a.verbose,
-                },
-            )?,
-            (Cmd::Verify { .. }, Some(image)) => flash::verify(&mut client, image, a.verbose)?,
-            (Cmd::Erase { ranges, full_check }, _) => erase::run(
-                &mut client,
-                ranges,
-                &erase::Options {
-                    full_check: *full_check,
-                    verbose: a.verbose,
-                },
-            )?,
-            (Cmd::Reset { halt }, _) => {
-                // parse_args never leaves reset without a command.
-                let cmd = a.reset_cmd.as_deref().unwrap_or("reset");
-                if !flash::reset(&mut client, cmd)? {
-                    return Err("the server does not support monitor commands; target not reset".into());
-                }
-                if *halt {
-                    eprintln!("Target left halted");
-                } else {
-                    client.detach()?;
-                }
-                return Ok(());
-            }
-            _ => unreachable!("the image is loaded for flash and verify"),
-        }
-        flash::finish(&mut client, a.reset_cmd.as_deref())
-            .map_err(|e| format!("{} succeeded, but {e}", a.cmd.name()).into())
-    };
-    let result = session();
-    drop(client);
-    let tail = if result.is_err() {
-        server.as_ref().map(|s| s.error_context()).unwrap_or_default()
-    } else {
-        String::new()
-    };
-    if let Some(s) = server.as_mut() {
-        s.stop();
-    }
-    result.map_err(|e| format!("{e}{tail}"))?;
-    eprintln!("Done.");
-    Ok(())
-}
-
-fn connect_or_start(a: &Args) -> Result<(rsp::Client, Option<Server>), Box<dyn Error>> {
-    let addr = format!("127.0.0.1:{}", a.port);
-    match rsp::Client::connect(&addr, a.timeout, a.verbose) {
-        Ok(c) => {
-            eprintln!("Using the GDB server already on {addr}");
-            return Ok((c, None));
-        }
-        Err(rsp::Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => {}
-        Err(e) => return Err(format!("cannot use the GDB server at {addr}: {e}").into()),
-    }
-
-    let mut server = Server::start(a)?;
-    let deadline = Instant::now() + SERVER_START_TIMEOUT;
-    loop {
-        if let Some(status) = server.child.try_wait()? {
-            return Err(format!(
-                "the GDB server exited before accepting a connection ({status}){}",
-                server.log_tail(&a.device)
-            )
-            .into());
-        }
-        match rsp::Client::connect(&addr, a.timeout, a.verbose) {
-            Ok(c) => return Ok((c, Some(server))),
-            Err(rsp::Error::Io(e))
-                if e.kind() == std::io::ErrorKind::ConnectionRefused
-                    && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(200));
-            }
-            Err(e) => {
-                let tail = server.log_tail(&a.device);
-                server.stop();
-                return Err(
-                    format!("cannot use the GDB server it started on {addr}: {e}{tail}").into(),
-                );
-            }
-        }
-    }
-}
-
-/// A GDB server this process started, with its recent output kept for errors.
-struct Server {
-    child: Child,
-    log: Arc<Mutex<VecDeque<String>>>,
-}
-
-impl Server {
-    fn start(a: &Args) -> Result<Server, Box<dyn Error>> {
-        let bin = a.server_bin.clone().unwrap_or_else(default_server_bin);
-        let mut args = vec![
-            "-startserver".to_string(),
-            "-singlesession".to_string(),
-            format!("-serverport={}", a.port),
-            "-interface=OPENSDA".to_string(),
-        ];
-        args.push(format!("-device={}", a.device));
-        args.extend(a.server_args.iter().cloned());
-        eprintln!("Starting {} {}", bin.display(), args.join(" "));
-
-        let mut child = Command::new(&bin)
-            .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| {
-                format!(
-                    "cannot start the GDB server {}: {e}\n\
-                     hint: start a server yourself and pass --server HOST:PORT, \
-                     or point --server-bin / OPENSDA_SERVER at one",
-                    bin.display()
-                )
-            })?;
-
-        let log = Arc::new(Mutex::new(VecDeque::new()));
-        let pipes: [Option<Box<dyn Read + Send>>; 2] = [
-            child
-                .stdout
-                .take()
-                .map(|p| Box::new(p) as Box<dyn Read + Send>),
-            child
-                .stderr
-                .take()
-                .map(|p| Box::new(p) as Box<dyn Read + Send>),
-        ];
-        for pipe in pipes.into_iter().flatten() {
-            let log = Arc::clone(&log);
-            let echo = a.verbose;
-            std::thread::spawn(move || {
-                for line in BufReader::new(pipe).lines().map_while(Result::ok) {
-                    if echo {
-                        eprintln!("[server] {line}");
-                    }
-                    let mut l = log.lock().unwrap();
-                    if l.len() == SERVER_LOG_LINES {
-                        l.pop_front();
-                    }
-                    l.push_back(line);
-                }
-            });
-        }
-        Ok(Server { child, log })
-    }
-
-    /// Lines that explain a failed flash or reset. Prefers `PE-ERROR` over the
-    /// rest of the console, which is mostly progress text.
-    fn error_context(&self) -> String {
-        std::thread::sleep(Duration::from_millis(100));
-        let lines = self.log.lock().unwrap();
-        let errors: Vec<&String> = lines.iter().filter(|l| l.contains("PE-ERROR") || l.contains("not in debug")).collect();
-        let show: Vec<&String> = if errors.is_empty() { lines.iter().collect() } else { errors };
-        if show.is_empty() {
-            return String::new();
-        }
-        let mut s = String::from("\nserver output:");
-        for l in show {
-            s.push_str("\n  ");
-            s.push_str(l);
-        }
-        s
-    }
-
-    fn log_tail(&self, device: &str) -> String {
-        // Give the reader threads a moment to collect the last lines.
-        std::thread::sleep(Duration::from_millis(100));
-        let lines = self.log.lock().unwrap();
-        let mut s = String::new();
-        if !lines.is_empty() {
-            s.push_str("\nserver output:");
-            for l in lines.iter() {
-                s.push_str("\n  ");
-                s.push_str(l);
-            }
-        }
-        // Only point at -device when the server complained about the device.
-        if lines.is_empty() || lines.iter().any(|l| l.to_ascii_lowercase().contains("device")) {
-            s.push_str(&format!(
-                "\nhint: the server was started with -device={device}; \
-                 for another part pass --device or set OPENSDA_DEVICE"
-            ));
-        }
-        s
-    }
-
-    /// Let a single-session server exit on its own, then make sure it is gone.
-    fn stop(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < deadline {
-            if let Ok(Some(_)) = self.child.try_wait() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn default_server_bin() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sibling = dir.join(SERVER_BIN);
-            if sibling.is_file() {
-                return sibling;
-            }
-        }
-    }
-    PathBuf::from(SERVER_BIN)
 }
 
 #[cfg(test)]
