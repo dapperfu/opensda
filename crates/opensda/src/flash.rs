@@ -280,7 +280,7 @@ pub fn commit(client: &mut Client, label: &str, bytes: u64) -> Result<()> {
     let reporter = report::current();
     if let Some(r) = &reporter {
         // The server's own progress, when it sends any, takes over from here.
-        r.emit(Event::Progress { phase: label.to_string(), done: 0, total: 0 });
+        r.emit(Event::Progress { phase: "Waiting for server".to_string(), done: 0, total: 0 });
     }
     let live = reporter.is_none() && std::io::stderr().is_terminal();
     if live {
