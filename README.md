@@ -92,19 +92,42 @@ target\release\opensda-server.exe -showhardware
 The commands below are the same on Windows, with `target\release\opensda.exe`.
 `tools/pe-usbshim` and `tools/parity/run.sh` are for Linux only.
 
+### Windows installer
+
+```powershell
+make win
+```
+
+This builds one self-extracting file, `target\<name>.exe` (named like the
+[Debian package](#debian-package)), that installs `opensda-server`, `opensda`
+and `opensda-gui`. It needs MSYS2's `make` and NSIS
+(`pacman -S make mingw-w64-ucrt-x86_64-nsis`).
+
+The installer adds the programs to `C:\e200-toolchain\bin`, beside any other
+tools there, and this README, the driver script and `uninstall.exe` to
+`C:\e200-toolchain\share\opensda`. It needs no administrator rights, does not
+change `PATH`, and adds **OpenSDA Flasher** to the Start menu. Its last page can
+set up the USB driver of a connected probe. `/S` installs silently, and
+`/D=C:\other\folder`, as the last argument, picks another folder. Uninstalling
+removes only opensda's own files, and keeps the driver and the flash history.
+
+The file is not signed, so Windows may warn when it was downloaded.
+
 ### Debian package
 
 ```bash
 make deb
 ```
 
-The file is named `target/opensda-git<commit date>.<12-char hash>[.dirty].deb`, for
-example `target/opensda-git20261208.fa4c65502927.dirty.deb`; `.dirty` means the
-working tree had uncommitted changes. The package version inside is
+The file is named `target/opensda[-<tag>].<date><time>.<git id>[+.dirty].deb`, for
+example `target/opensda-v0.2.0.20261208153012.fa4c65502927.deb`. Tag, date and
+time are the commit's, and the tag is there only when that commit has one.
+`+.dirty` means the working tree had uncommitted changes. The Windows installer
+has the same name, ending in `.exe`. The package version inside is
 `<crate version>~git<date>.<hash>[.dirty]`, so `dpkg -l opensda` shows which build is installed.
 
 ```bash
-sudo dpkg -i target/opensda-git*.deb
+sudo dpkg -i target/opensda*.deb
 ```
 
 The package installs both programs in `/opt/e200-toolchain/bin` and a udev rule
