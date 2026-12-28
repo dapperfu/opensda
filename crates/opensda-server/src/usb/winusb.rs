@@ -27,7 +27,7 @@ use windows_sys::Win32::System::Registry::{RegCloseKey, RegQueryValueExW, HKEY, 
 
 use super::PE_VID;
 
-const DRIVER_HINT: &str = "run packaging\\windows\\install-driver.ps1 once to bind the WinUSB driver";
+const DRIVER_HINT: &str = "run install-driver.ps1 once to bind the WinUSB driver (in share\\opensda of an installation, packaging\\windows of the source)";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsbDeviceInfo {
