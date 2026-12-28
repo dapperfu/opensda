@@ -1,2 +1,6 @@
 # Vendored device data must stay byte-identical (served verbatim over qXfer).
 crates/opensda-server/data/** -text
+# Read by a Unix shell or make, also in a Windows checkout.
+*.sh text eol=lf
+Makefile text eol=lf
+packaging/postinst text eol=lf
