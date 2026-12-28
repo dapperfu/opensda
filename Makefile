@@ -5,7 +5,11 @@
 #   make client     the flash client (opensda)
 #   make gui        the flash window (opensda-gui); not part of `make`
 #   make deb        Debian package of both, installed under /opt/e200-toolchain,
-#                   as target/opensda-git<date>.<hash12>[.dirty].deb
+#                   as target/<name>.deb
+#   make win        self-extracting Windows installer of all three programs for
+#                   C:\e200-toolchain, as target/<name>.exe (needs NSIS)
+#                   <name> is opensda[-<tag>].<date><time>.<git id>[+.dirty],
+#                   see packaging/package-name.sh
 #   make PROFILE=debug ...   unoptimised build
 
 CARGO   ?= cargo
@@ -15,7 +19,7 @@ ifeq ($(PROFILE),release)
 CARGOFLAGS += --release
 endif
 
-.PHONY: all server client gui test deb clean
+.PHONY: all server client gui test deb win clean
 
 all: server client
 
@@ -36,6 +40,9 @@ test:
 deb:
 	$(CARGO) build --release -p opensda-server -p opensda
 	packaging/build-deb.sh
+
+win:
+	CARGO='$(CARGO)' sh packaging/windows/build-installer.sh
 
 clean:
 	$(CARGO) clean
