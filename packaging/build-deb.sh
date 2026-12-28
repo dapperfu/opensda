@@ -3,14 +3,9 @@
 #
 # Usage: packaging/build-deb.sh
 #
-# Output: target/opensda-git<YYYYMMDD>.<12-char hash>[.dirty].deb
-#   <YYYYMMDD> and <hash> are the date and abbreviated hash of HEAD; `.dirty`
-#   is added only when `git status --porcelain` is not empty. No crate version
-#   and no architecture are in the file name, for example
-#   target/opensda-git20261208.fa4c65502927.dirty.deb
+# Output: target/<name>.deb, named by packaging/package-name.sh.
 #   The control file Version is <crate version>~git<date>.<hash>[.dirty] so
 #   dpkg can track it (it must start with a digit).
-#   With DEB_VERSION set the file is target/opensda-<DEB_VERSION>.deb.
 #
 # Environment:
 #   DEB_PREFIX      install directory (default /opt/e200-toolchain)
@@ -39,10 +34,8 @@ fi
 if [ -z "${DEB_VERSION:-}" ]; then
     DEB_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/opensda-server/Cargo.toml)
     [ -z "$STAMP" ] || DEB_VERSION="$DEB_VERSION~$STAMP"
-    DEB="target/opensda-${STAMP:-$DEB_VERSION}.deb"
-else
-    DEB="target/opensda-$DEB_VERSION.deb"
 fi
+DEB="target/$(sh packaging/package-name.sh).deb"
 MAINTAINER=${DEB_MAINTAINER:-$(id -un) <$(id -un)@$(hostname)>}
 
 mkdir -p target/deb
